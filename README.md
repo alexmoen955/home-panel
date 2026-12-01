@@ -1,0 +1,162 @@
+# Home panel
+
+A landscape wall panel for Home Assistant, in a frosted-glass style, made for a phone or
+tablet in a kiosk browser (built on a Samsung S21 FE). It is a small web app that talks to
+Home Assistant over its WebSocket API, and it updates itself from GitHub releases.
+
+![Home tab](docs/home.png)
+
+Eight tabs along the bottom, plus an "All lights off" button that is always there:
+
+| Tab | What it shows |
+| --- | --- |
+| Home | Clock, outside weather, room temperatures and air quality on the left. Thermostats, rain radar, next trains, power use with a 24 h line, water used today, next bin collection, a favourite light |
+| Lights | Every light. Tap toggles, hold for brightness. Tiles glow in the colour the lamp is showing |
+| Climate | Thermostats with mode buttons, and 24 h temperature lines |
+| Switches | Scheduler schedules (every `switch.schedule_*`), a heater timer, window advice, plugs |
+| Appliances | Vacuum, washer, TV, Spotify, fridge, bathroom humidity |
+| Energy | Live power with a 24 h line, water used today with hourly bars, electricity today, monthly peak (Belgian capacity tariff), quarter-hour average, water in the last hour |
+| Transit | Two NMBS train sensors: minutes to go, departure time, platform, delay |
+| Agenda | Bin collections, calendar for the next three weeks, reminders (tap one to tick it off) |
+
+After 90 s on any other tab the panel returns to Home. The whole screen shifts a few pixels
+every 3 minutes for AMOLED screens.
+
+## Install on Home Assistant
+
+You need a public GitHub repository with this code (see "Publish your own copy" below), a
+published release, and a folder on your Home Assistant.
+
+1. Download `home-panel-install.zip` from your release (or run `npm run bundle` and zip the
+   `install/` folder).
+2. Unzip it into `/config/www/home-panel/` on Home Assistant (Samba share, SSH or the File
+   editor app). You get `index.html` and a `local/` folder.
+3. Copy `config.example.json` to `config.json` in the same folder. Replace the entity IDs
+   with your own and delete the parts you do not use. Set `"repo"` to your
+   `owner/name` on GitHub.
+4. Open `http://homeassistant.local:8123/local/home-panel/index.html`. Home Assistant's
+   login page appears the first time and sends you back. The login stays in that browser and
+   can be revoked under your HA profile.
+5. Remote use works through your Nabu Casa URL with the same path.
+
+Your `config.json` lives only on your Home Assistant. It is in `.gitignore`, so it can never
+end up in the repository by accident.
+
+### Fully Kiosk Browser
+
+- Start URL: the address above. Landscape orientation locked.
+- Turn on: keep screen on, kiosk mode, "avoid display cutout".
+- Leave "delete web storage on reload" off. The panel keeps its settings and the pinned
+  version in the browser's local storage. If that is ever wiped, the panel simply starts from
+  the copy in `local/` and offers the update again.
+- Add Fully Kiosk's Home Assistant integration to control the screen and brightness from
+  automations.
+
+## How updates work
+
+`index.html` is a small loader that stays on Home Assistant. It runs one release of the
+panel: the one chosen by the Update button, otherwise the last one that worked, otherwise
+the copy in `local/`.
+
+1. The panel asks the GitHub API for your latest release 20 seconds after it starts and then
+   every 30 minutes. Settings has a "Check for updates" button too.
+2. A newer release shows an **Update vX.Y.Z** pill on the Home tab and a dot on the settings
+   icon. Tapping the pill shows the release notes with **Update now** and **Later** (Later
+   hides the pill for six hours).
+3. Update now downloads the release once, remembers it in the browser and reloads. The first
+   start of a new version is watched: if it does not start within 25 seconds, the panel goes
+   back to the previous one and says so.
+4. If the CDN cannot be reached (internet down, browser cache empty) the panel runs the
+   bundled copy for now, keeps the choice and tries again after five minutes.
+
+Nothing is written to Home Assistant. The release files come from jsDelivr
+(`cdn.jsdelivr.net/gh/<repo>@dist-<tag>/`), which only serves public repositories.
+
+### Publish a new version
+
+1. Merge your changes into `main`.
+2. On GitHub: Releases, Draft a new release, create a tag like `v1.1.0` (always `v` and three
+   numbers), write a few lines of notes (they appear on the panel), Publish.
+3. The **Publish release build** action builds the panel, stores the files under the tag
+   `dist-v1.1.0`, and attaches `home-panel-install.zip` to the release. It takes about a minute.
+4. Panels see the release at their next check, or when you press "Check for updates".
+
+If you tap Update before the action finishes, the panel says it could not download the
+release. Wait a minute and try again.
+
+### Publish your own copy
+
+1. Create a **public** repository and push this code to it. Check that `config.json` and your
+   entity IDs are not in it. `config.example.json` only holds made-up IDs.
+2. Publish a first release `v1.0.0` so the install bundle exists. Add a licence file if you
+   want others to reuse the code.
+3. Put your `owner/name` in `config.json` on Home Assistant.
+
+## config.json
+
+See `config.example.json`. Each key is one part of the panel; a missing key leaves that part
+empty. Entity IDs are checked only when the panel runs, so a typo shows as "unavailable".
+
+| Key | Used for |
+| --- | --- |
+| `repo` | GitHub `owner/name` that publishes releases. Empty turns update checks off |
+| `lights`, `homeLights`, `allLightsOff` | Lights tab, light tiles on Home, the All lights off script |
+| `outside`, `rooms`, `air` | Left column of the Home tab |
+| `climates`, `trends` | Climate tab (thermostats and 24 h lines) |
+| `power`, `energy`, `water` | Energy tab and the power and water tiles on Home |
+| `radar` | A camera entity with the rain radar image |
+| `schedulePrefix`, `heaterTimer`, `windows`, `plugs` | Switches tab |
+| `vacuum`, `washer`, `tv`, `spotify`, `fridge`, `bathroom` | Appliances tab |
+| `trains` | Transit tab and the Home tile (NMBS sensors with `departure_minutes`, `delay_minutes`, `platform_departing`, `direction`) |
+| `bins`, `calendars`, `reminders` | Agenda tab (`calendar.get_events` and `todo.get_items` actions) |
+
+The water meter is a litre counter that only goes up, so "today" and the hourly bars are
+worked out from Home Assistant's long-term statistics (5-minute slots). If those are missing,
+the panel falls back to the recorder history, then to the raw running total.
+
+## Settings
+
+Hold the sliders icon (bottom right) for 0.6 s, or open `.../index.html#/settings`.
+
+- **Mode:** Auto (follows `sun.sun`), Day or Night. Tap the big clock on Home to cycle it.
+- **Background:** one wallpaper for day and one for night: Aurora, Ocean, Sunset, Forest,
+  Graphite, Black (pixels off on AMOLED) or Custom (hue slider, optional solid colour).
+  Night has a Dimming slider.
+- **What to show:** a switch for the three left-column blocks and every tab except Home.
+- **Updates:** installed version and the Check for updates button.
+
+Settings are stored in the browser's local storage, per device.
+
+## Develop
+
+```
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173/?mock`. `?mock` uses made-up data that matches
+`config.example.json` (`&day` starts in daytime, `&update=v9.9.9` shows the update pill,
+`#/settings` opens the settings page). Resize the window to about 891 x 411 for the S21 FE.
+
+- `npm run build` type-checks and writes `dist/` (`app.js`, `app.css`, `version.json`). `dist/`
+  also works on its own; opened that way it reloads itself when `version.json` changes and
+  update checks are off.
+- `npm run bundle` also writes `install/`, the folder that goes on Home Assistant.
+
+## Files
+
+- `loader/index.html` the loader that stays on Home Assistant
+- `src/update.ts` release check and installing; `src/views/shell.ts` has the pill and dialog
+- `src/config.ts` reads `config.json`; `src/ha.ts` connection, login and service calls
+- `src/mock.ts` fake Home Assistant for layout work
+- `src/views/tabs.ts` the tabs; `thermostat.ts` and `lightTile.ts` are shared tiles
+- `src/views/settings.ts` settings; `src/prefs.ts` saved settings; `src/backgrounds.ts` wallpapers
+- `src/style.css` all styling, in rem, scaled to the viewport
+- `.github/workflows/` the check and the release build
+
+## Privacy
+
+The repository must be public for updates to work, so it contains no entity IDs of your
+home, no tokens and no URLs of your Home Assistant. The login is Home Assistant's own OAuth
+flow in the browser. Releases run with the same access as the panel itself, so only publish
+releases you made.

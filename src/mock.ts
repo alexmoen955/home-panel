@@ -1,0 +1,245 @@
+// Fake Home Assistant for working on the layout without a connection: open the
+// page with ?mock (add &day for the daytime wallpaper). The values are made up.
+import type { HassEntities, HassEntity } from "home-assistant-js-websocket";
+import { Hub, type Point, type Target } from "./ha";
+
+function ent(id: string, state: string, attributes: Record<string, unknown> = {}): HassEntity {
+  const now = new Date().toISOString();
+  return {
+    entity_id: id,
+    state,
+    attributes,
+    last_changed: now,
+    last_updated: now,
+    context: { id: "mock", parent_id: null, user_id: null },
+  };
+}
+
+function inMinutes(minutes: number): number {
+  return minutes;
+}
+
+function build(day: boolean): HassEntities {
+  const bins = (id: string, name: string, days: number) => {
+    const when = new Date(Date.now() + days * 86_400_000);
+    const dd = String(when.getDate()).padStart(2, "0");
+    const mm = String(when.getMonth() + 1).padStart(2, "0");
+    return ent(id, `${dd}-${mm}-${when.getFullYear()}`, { days, device_class: "date", friendly_name: name });
+  };
+  const list: HassEntity[] = [
+    ent("light.living_room", "on", { brightness: 190, color_mode: "hs", rgb_color: [176, 96, 255], supported_color_modes: ["hs", "color_temp"] }),
+    ent("light.hallway", "on", { brightness: 140, color_mode: "color_temp", color_temp_kelvin: 2700, supported_color_modes: ["color_temp"] }),
+    ent("light.bedroom", "on", { brightness: 90, color_mode: "hs", rgb_color: [255, 140, 60], supported_color_modes: ["hs"] }),
+    ent("light.kitchen", "off", { supported_color_modes: ["color_temp"] }),
+    ent("light.floor_lamp", "on", { brightness: 255, color_mode: "color_temp", color_temp_kelvin: 2400, supported_color_modes: ["color_temp"] }),
+    ent("light.table_lamp", "on", { brightness: 120, color_mode: "hs", rgb_color: [64, 200, 190], supported_color_modes: ["hs"] }),
+    ent("light.window", "off", { supported_color_modes: ["brightness"] }),
+    ent("light.decoration", "on", { color_mode: "onoff", supported_color_modes: ["onoff"] }),
+    ent("script.all_lights_off", "off"),
+    ent("sun.sun", day ? "above_horizon" : "below_horizon"),
+    ent("sensor.outside_temp", "6.43", { unit_of_measurement: "°C" }),
+    ent("sensor.outside_hum", "89.29", { unit_of_measurement: "%" }),
+    ent("weather.home", "rainy", { temperature: 6.0 }),
+    ent("sensor.living_temperature", "17.55", { unit_of_measurement: "°C" }),
+    ent("sensor.living_humidity", "58.85", { unit_of_measurement: "%" }),
+    ent("sensor.bedroom_temperature", "18.81", { unit_of_measurement: "°C" }),
+    ent("sensor.bedroom_humidity", "54.55", { unit_of_measurement: "%" }),
+    ent("sensor.bathroom_temperature", "16.5", { unit_of_measurement: "°C" }),
+    ent("sensor.bathroom_humidity", "71.5", { unit_of_measurement: "%" }),
+    ent("sensor.living_co2", "950", { unit_of_measurement: "ppm" }),
+    ent("sensor.living_pm25", "0.0", { unit_of_measurement: "µg/m³" }),
+    ent("climate.bedroom", "heat", {
+      hvac_modes: ["off", "heat", "cool", "dry", "fan_only", "heat_cool"],
+      min_temp: 16,
+      max_temp: 31,
+      target_temp_step: 1,
+      current_temperature: 17,
+      temperature: 21,
+      hvac_action: "heating",
+      fan_mode: "high",
+    }),
+    ent("climate.living", "off", {
+      hvac_modes: ["off", "heat"],
+      min_temp: 5,
+      max_temp: 30,
+      target_temp_step: 1,
+      current_temperature: 16,
+      temperature: 23,
+    }),
+    ent("sensor.grid_power", "778", { unit_of_measurement: "W" }),
+    ent("camera.rain_radar", "idle", { hint: "Light rain for 1:40" }),
+    ent("switch.schedule_example", "off", {
+      friendly_name: "Scheduler Vacuum Schedule",
+      weekdays: ["mon", "wed", "fri"],
+      timeslots: ["17:30:00"],
+      next_trigger: new Date(Date.now() + 20 * 3_600_000).toISOString(),
+    }),
+    ent("switch.bedroom_heater_timer", "off", { friendly_name: "Bedroom heater timer" }),
+    ent("switch.plug_a", "on", { friendly_name: "Plug A" }),
+    ent("switch.plug_b", "on", { friendly_name: "Plug B" }),
+    ent("sensor.window_advice_living", "close windows living"),
+    ent("sensor.window_advice_bedroom", "close windows bedroom"),
+    ent("vacuum.robot", "docked", {
+      battery_level: 100,
+      fan_speed: "Strong",
+      "filter.filter_life_level": 57,
+      "brush_cleaner.brush_life_level": 79,
+    }),
+    ent("sensor.washer_job_state", "none"),
+    ent("sensor.washer_completion_time", "2026-12-01T03:44:41+00:00"),
+    ent("media_player.tv", "on", { app_name: "streaming.app" }),
+    ent("media_player.spotify", "idle"),
+    ent("sensor.fridge_temperature", "1.4", { unit_of_measurement: "°C" }),
+    ent("sensor.fridge_humidity", "51.1", { unit_of_measurement: "%" }),
+    ent("sensor.train_a_to_b", "29", {
+      direction: "Central",
+      platform_departing: "4",
+      departure_minutes: inMinutes(47),
+      delay_minutes: 0,
+      canceled: false,
+    }),
+    ent("sensor.train_b_to_a", "27", {
+      direction: "Harbour",
+      platform_departing: "2",
+      departure_minutes: inMinutes(37),
+      delay_minutes: 4,
+      canceled: false,
+    }),
+    bins("sensor.bin_general", "General waste", 6),
+    bins("sensor.bin_plastic", "Plastic & cans", 6),
+    bins("sensor.bin_organic", "Organic", 13),
+    bins("sensor.bin_glass", "Glass", 6),
+    bins("sensor.bin_paper", "Paper", 6),
+    ent("calendar.personal", "on", { message: "Recycling drop-off" }),
+    ent("todo.reminders", "4"),
+    ent("sensor.water_total", "56.0", { unit_of_measurement: "L", device_class: "water" }),
+    ent("sensor.grid_energy_total", "10022.047", { unit_of_measurement: "kWh" }),
+    ent("sensor.grid_peak_demand", "2213", { unit_of_measurement: "W" }),
+    ent("sensor.grid_average_demand", "24", { unit_of_measurement: "W" }),
+  ];
+  return Object.fromEntries(list.map((e) => [e.entity_id, e]));
+}
+
+const isoDay = (offset: number, hour?: number): string => {
+  const d = new Date(Date.now() + offset * 86_400_000);
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return hour === undefined ? day : `${day}T${String(hour).padStart(2, "0")}:00:00+01:00`;
+};
+
+export class MockHub extends Hub {
+  private todos = [
+    { uid: "1", summary: "Order Christmas tree stand", status: "needs_action", due: isoDay(1) },
+    { uid: "2", summary: "Call the plumber", status: "needs_action", due: isoDay(3) },
+    { uid: "3", summary: "Buy a gift", status: "needs_action" },
+    { uid: "4", summary: "Replace vacuum filter", status: "needs_action" },
+  ];
+
+  constructor() {
+    super();
+    this.entities = build(new URLSearchParams(location.search).has("day"));
+    this.status = "online";
+  }
+
+  override async call(
+    domain: string,
+    service: string,
+    entityId: string,
+    data: Record<string, unknown> = {},
+  ): Promise<void> {
+    const current = this.entities[entityId];
+    if (!current) return;
+    let state = current.state;
+    const attributes = { ...current.attributes };
+    const switchy = domain === "light" || domain === "input_boolean" || domain === "switch";
+    if (switchy) {
+      if (service === "toggle") state = state === "on" ? "off" : "on";
+      if (service === "turn_off") state = "off";
+      if (service === "turn_on") {
+        state = "on";
+        if (typeof data.brightness_pct === "number") {
+          attributes.brightness = Math.round((data.brightness_pct / 100) * 255);
+        }
+      }
+    }
+    if (domain === "climate") {
+      if (service === "set_temperature" && typeof data.temperature === "number") attributes.temperature = data.temperature;
+      if (service === "turn_off") state = "off";
+      if (service === "turn_on") state = "heat";
+      if (service === "set_hvac_mode" && typeof data.hvac_mode === "string") state = data.hvac_mode;
+      attributes.hvac_action = state === "heat" ? "heating" : state === "off" ? "off" : "idle";
+    }
+    if (domain === "vacuum") {
+      if (service === "start") state = "cleaning";
+      if (service === "return_to_base") state = "returning";
+    }
+    if (domain === "media_player") {
+      if (service === "turn_off") state = "off";
+      if (service === "turn_on") state = "on";
+      if (service === "toggle") state = state === "off" ? "on" : "off";
+    }
+    if (domain === "todo" && service === "update_item") {
+      this.todos = this.todos.filter((item) => item.uid !== data.item);
+      state = String(this.todos.length);
+    }
+    this.setEntities({ ...this.entities, [entityId]: { ...current, state, attributes } });
+  }
+
+  override async service(
+    domain: string,
+    service: string,
+    _data: Record<string, unknown> = {},
+    target?: Target,
+  ): Promise<Record<string, unknown>> {
+    const ids = [target?.entity_id ?? []].flat();
+    if (domain === "calendar" && service === "get_events") {
+      return Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            events:
+              id === "calendar.personal"
+                ? [
+                    { start: isoDay(0), end: isoDay(1), summary: "Recycling drop-off" },
+                    { start: isoDay(2, 19), end: isoDay(2, 21), summary: "Dinner with Sam" },
+                    { start: isoDay(6), end: isoDay(7), summary: "Christmas market" },
+                  ]
+                : [{ start: isoDay(4, 9), end: isoDay(4, 10), summary: "Boiler service" }],
+          },
+        ]),
+      );
+    }
+    if (domain === "todo" && service === "get_items") {
+      return Object.fromEntries(ids.map((id) => [id, { items: this.todos }]));
+    }
+    return {};
+  }
+
+  /** Fake 5-minute increases: a few showers and kitchen taps, or steady electricity use. */
+  protected override async fetchChanges(entityId: string, hours: number): Promise<Point[]> {
+    const now = Math.floor(Date.now() / 1000 / 300) * 300;
+    const water = entityId.includes("water");
+    const points: Point[] = [];
+    for (let i = hours * 12; i >= 0; i--) {
+      const t = now - i * 300;
+      const hour = new Date(t * 1000).getHours();
+      const burst = (hour === 7 || hour === 19 || hour === 20) && (t / 300) % 3 === 0;
+      points.push({ t, v: water ? (burst ? 9 : (t / 300) % 17 === 0 ? 2 : 0) : 0.04 + 0.03 * Math.sin(t / 2000) + (hour >= 17 && hour <= 21 ? 0.05 : 0) });
+    }
+    return points;
+  }
+
+  protected override async fetchHistory(entityId: string, hours: number): Promise<Point[]> {
+    const now = Date.now() / 1000;
+    const base = parseFloat(this.entities[entityId]?.state ?? "0") || 0;
+    const swing = Math.max(Math.abs(base) * 0.06, 0.6);
+    const power = entityId.includes("grid_power");
+    const points: Point[] = [];
+    for (let i = 0; i <= hours * 4; i++) {
+      const x = i / (hours * 4);
+      const wave = Math.sin(x * Math.PI * 3 + base) + 0.4 * Math.sin(x * Math.PI * 11);
+      const spike = power && Math.sin(x * 40) > 0.85 ? 1800 : 0;
+      points.push({ t: now - (1 - x) * hours * 3600, v: power ? Math.max(120, base * 0.7 + wave * 260 + spike) : base + wave * swing });
+    }
+    return points;
+  }
+}

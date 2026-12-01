@@ -1,0 +1,264 @@
+import {
+  ERR_INVALID_AUTH,
+  callService,
+  createConnection,
+  getAuth,
+  subscribeEntities,
+  type Connection,
+  type HassEntities,
+} from "home-assistant-js-websocket";
+
+export type Status = "connecting" | "online" | "offline";
+
+/** One history sample: t is unix seconds, v the numeric value. */
+export interface Point {
+  t: number;
+  v: number;
+}
+
+export type Target = { entity_id: string | string[] };
+
+const TREND_TTL = 10 * 60_000;
+
+/** What the views talk to. LiveHub is real Home Assistant, MockHub is for layout work. */
+export class Hub {
+  entities: HassEntities = {};
+  status: Status = "connecting";
+  private listeners = new Set<() => void>();
+  private trends = new Map<string, { at: number; points: Promise<Point[]> }>();
+
+  onChange(listener: () => void): void {
+    this.listeners.add(listener);
+  }
+
+  protected emit(): void {
+    this.listeners.forEach((listener) => listener());
+  }
+
+  setEntities(entities: HassEntities): void {
+    this.entities = entities;
+    this.emit();
+  }
+
+  setStatus(status: Status): void {
+    if (status === this.status) return;
+    this.status = status;
+    this.emit();
+  }
+
+  /** Call a Home Assistant action on one entity, e.g. call("light", "toggle", "light.hallway"). */
+  async call(
+    _domain: string,
+    _service: string,
+    _entityId: string,
+    _data: Record<string, unknown> = {},
+  ): Promise<void> {}
+
+  /** Call an action that answers with data (calendar.get_events, todo.get_items). */
+  async service(
+    _domain: string,
+    _service: string,
+    _data: Record<string, unknown> = {},
+    _target?: Target,
+  ): Promise<Record<string, unknown>> {
+    return {};
+  }
+
+  /**
+   * Numeric history for a sensor, newest last. Cached for 10 minutes so views can ask
+   * on every update without hammering Home Assistant. An empty answer (not connected
+   * yet, or no data) is retried after a minute.
+   */
+  history(entityId: string, hours = 24): Promise<Point[]> {
+    return this.cached(`level:${entityId}:${hours}`, () => this.fetchHistory(entityId, hours));
+  }
+
+  /**
+   * For counters that only go up (water litres, electricity kWh): how much was added in
+   * each 5-minute slot. Sum the slots you care about to get "today" or "last hour".
+   */
+  changes(entityId: string, hours = 24): Promise<Point[]> {
+    return this.cached(`change:${entityId}:${hours}`, () => this.fetchChanges(entityId, hours));
+  }
+
+  private cached(key: string, load: () => Promise<Point[]>): Promise<Point[]> {
+    const hit = this.trends.get(key);
+    if (hit && Date.now() - hit.at < TREND_TTL) return hit.points;
+    const points = load().catch(() => [] as Point[]);
+    const entry = { at: Date.now(), points };
+    this.trends.set(key, entry);
+    void points.then((list) => {
+      if (!list.length) entry.at = Date.now() - TREND_TTL + 60_000;
+    });
+    return points;
+  }
+
+  protected async fetchHistory(_entityId: string, _hours: number): Promise<Point[]> {
+    return [];
+  }
+
+  protected async fetchChanges(_entityId: string, _hours: number): Promise<Point[]> {
+    return [];
+  }
+}
+
+function hassUrl(): string {
+  // ?hass=http://homeassistant.local:8123 is only for trying the app from another origin.
+  const fromQuery = new URLSearchParams(location.search).get("hass");
+  if (fromQuery) {
+    localStorage.setItem("panelHassUrl", fromQuery);
+    return fromQuery;
+  }
+  return localStorage.getItem("panelHassUrl") ?? location.origin;
+}
+
+/** Absolute URL for things Home Assistant serves itself, like camera snapshots. */
+export function hassAsset(path: string): string {
+  return /^https?:/.test(path) ? path : hassUrl() + path;
+}
+
+export class LiveHub extends Hub {
+  private connection?: Connection;
+
+  /** Connects, and keeps retrying while Home Assistant is unreachable at startup. */
+  async start(): Promise<void> {
+    for (;;) {
+      try {
+        await this.connect();
+        return;
+      } catch (error) {
+        console.error("panel: could not connect, retrying in 10 s", error);
+        this.setStatus("offline");
+        await new Promise((resolve) => window.setTimeout(resolve, 10_000));
+      }
+    }
+  }
+
+  private async connect(): Promise<void> {
+    // First visit: Home Assistant's own login page opens, then sends the browser back
+    // here. The token (revocable under your HA profile) is kept in this browser only.
+    const auth = await getAuth({ hassUrl: hassUrl() });
+    if (location.search.includes("auth_callback")) {
+      history.replaceState(null, "", location.pathname + location.hash);
+    }
+    const connection = await createConnection({ auth });
+    this.connection = connection;
+    connection.addEventListener("ready", () => this.setStatus("online"));
+    connection.addEventListener("disconnected", () => this.setStatus("offline"));
+    connection.addEventListener("reconnect-error", (_conn, error) => {
+      if (error === ERR_INVALID_AUTH) {
+        localStorage.removeItem("hassTokens");
+        location.reload();
+      }
+    });
+    subscribeEntities(connection, (entities) => this.setEntities(entities));
+    this.setStatus("online");
+  }
+
+  override async call(
+    domain: string,
+    service: string,
+    entityId: string,
+    data: Record<string, unknown> = {},
+  ): Promise<void> {
+    if (!this.connection) return;
+    try {
+      await callService(this.connection, domain, service, data, { entity_id: entityId });
+    } catch (error) {
+      console.error(`panel: ${domain}.${service} failed for ${entityId}`, error);
+    }
+  }
+
+  override async service(
+    domain: string,
+    service: string,
+    data: Record<string, unknown> = {},
+    target?: Target,
+  ): Promise<Record<string, unknown>> {
+    if (!this.connection) return {};
+    try {
+      const result = (await callService(this.connection, domain, service, data, target, true)) as {
+        response?: Record<string, unknown>;
+      };
+      return result?.response ?? {};
+    } catch (error) {
+      console.error(`panel: ${domain}.${service} failed`, error);
+      return {};
+    }
+  }
+
+  /** Long-term statistics: 288 rows a day instead of one row per second. */
+  private async statistics(entityId: string, hours: number, type: "mean" | "change"): Promise<Point[]> {
+    if (!this.connection) return [];
+    const end = new Date();
+    const start = new Date(end.getTime() - hours * 3_600_000);
+    const result = await this.connection.sendMessagePromise<Record<string, Record<string, unknown>[]>>({
+      type: "recorder/statistics_during_period",
+      start_time: start.toISOString(),
+      end_time: end.toISOString(),
+      statistic_ids: [entityId],
+      period: "5minute",
+      types: [type],
+    });
+    const points: Point[] = [];
+    for (const row of result?.[entityId] ?? []) {
+      const v = Number(row[type]);
+      const t = Number(row.start) / 1000; // statistics use milliseconds
+      if (Number.isFinite(v) && Number.isFinite(t)) points.push({ t, v });
+    }
+    return points;
+  }
+
+  /** The recorder's raw state history, used when a sensor has no long-term statistics. */
+  private async rawHistory(entityId: string, hours: number): Promise<Point[]> {
+    if (!this.connection) return [];
+    const end = new Date();
+    const start = new Date(end.getTime() - hours * 3_600_000);
+    const result = await this.connection.sendMessagePromise<Record<string, unknown[]>>({
+      type: "history/history_during_period",
+      start_time: start.toISOString(),
+      end_time: end.toISOString(),
+      entity_ids: [entityId],
+      minimal_response: true,
+      no_attributes: true,
+      significant_changes_only: false,
+    });
+    const rows = (result?.[entityId] ?? []) as Record<string, unknown>[];
+    const points: Point[] = [];
+    for (const row of rows) {
+      // Compressed rows: s = state, lu = last updated, lc = last changed (unix seconds).
+      const v = parseFloat(String(row.s ?? row.state));
+      const raw = row.lu ?? row.lc ?? Date.parse(String(row.last_updated ?? row.last_changed)) / 1000;
+      const t = Number(raw);
+      if (Number.isFinite(v) && Number.isFinite(t)) points.push({ t, v });
+    }
+    return points;
+  }
+
+  protected override async fetchHistory(entityId: string, hours: number): Promise<Point[]> {
+    try {
+      const stats = await this.statistics(entityId, hours, "mean");
+      if (stats.length >= 2) return stats;
+    } catch {
+      /* no statistics for this sensor: fall through to raw history */
+    }
+    return this.rawHistory(entityId, hours);
+  }
+
+  protected override async fetchChanges(entityId: string, hours: number): Promise<Point[]> {
+    try {
+      const stats = await this.statistics(entityId, hours, "change");
+      if (stats.length) return stats;
+    } catch {
+      /* fall through */
+    }
+    // Fallback: add up the rises between raw samples (a drop means the counter was reset).
+    const raw = await this.rawHistory(entityId, hours);
+    const out: Point[] = [];
+    for (let i = 1; i < raw.length; i++) {
+      const delta = raw[i].v - raw[i - 1].v;
+      out.push({ t: raw[i].t, v: delta >= 0 ? delta : raw[i].v });
+    }
+    return out;
+  }
+}

@@ -1,0 +1,808 @@
+// The tab views. Each one is a function that returns { el, update }.
+import {
+  BATHROOM,
+  BINS,
+  CALENDARS,
+  CLIMATES,
+  ENERGY,
+  FRIDGE,
+  HEATER_TIMER,
+  HOME_LIGHTS,
+  LIGHTS,
+  PLUGS,
+  POWER,
+  RADAR,
+  REMINDERS,
+  SCHEDULE_PREFIX,
+  SPOTIFY,
+  TRAINS,
+  TRENDS,
+  TV,
+  VACUUM,
+  WASHER,
+  WATER,
+  WINDOWS,
+} from "../config";
+import { h, onPress } from "../dom";
+import { hassAsset } from "../ha";
+import { icon } from "../icons";
+import {
+  barChart,
+  createChanges,
+  createTrend,
+  dayLabel,
+  fmt,
+  fmtLitres,
+  fmtWatts,
+  hhmm,
+  hourly,
+  isUnavailable,
+  midnightSec,
+  num,
+  parseHaDate,
+  simpleTile,
+  sumSince,
+  type Ctx,
+  type View,
+} from "../ui";
+import { createLightTile } from "./lightTile";
+import { createThermostat } from "./thermostat";
+
+const grid = (cls: string, ...children: Node[]) => h("div", { class: `grid ${cls}` }, ...children);
+
+// ---- shared pieces -----------------------------------------------------------
+
+/** Plain on/off tile for a switch or similar entity. */
+function toggleTile(ctx: Ctx, entity: string, name: string, iconName: string) {
+  const { el, sub } = simpleTile(icon(iconName), name);
+  // simpleTile builds a div; swap for a button so it is focusable
+  const button = h("button", { class: "tile", type: "button", "aria-label": name }, ...Array.from(el.childNodes));
+  const domain = entity.split(".")[0];
+  onPress(button, () => void ctx.hub.call(domain, "toggle", entity));
+  function update(): void {
+    const e = ctx.hub.entities[entity];
+    if (!e) {
+      button.dataset.state = "missing";
+      sub.textContent = "Not found";
+    } else if (e.state === "unavailable") {
+      button.dataset.state = "unavailable";
+      sub.textContent = "Unavailable";
+    } else {
+      button.dataset.state = e.state === "on" ? "on" : "off";
+      sub.textContent = e.state === "on" ? "On" : "Off";
+    }
+  }
+  return { el: button, update };
+}
+
+/** Round the departure of an iRail sensor to a clock time that stays put between polls. */
+function departure(entity?: { attributes: Record<string, unknown>; last_updated: string }) {
+  const minutes = Number(entity?.attributes.departure_minutes);
+  if (!entity || !Number.isFinite(minutes)) return null;
+  const at = new Date(Math.round((Date.parse(entity.last_updated) + minutes * 60_000) / 60_000) * 60_000);
+  return { at, left: Math.max(0, Math.round((at.getTime() - Date.now()) / 60_000)) };
+}
+
+/** Station names with a suffix ("City-Central") shrink to "City" on a small tile. */
+const short = (name: string): string => name.split("-")[0];
+
+const delayOf = (entity?: { attributes: Record<string, unknown> }): number => Number(entity?.attributes.delay_minutes) || 0;
+
+/** Fetch something now and then, never twice at once. */
+function every(ms: number, task: () => Promise<void>) {
+  let last = 0;
+  let busy = false;
+  return (force = false) => {
+    if (busy || (!force && Date.now() - last < ms)) return;
+    busy = true;
+    last = Date.now();
+    void task().finally(() => {
+      busy = false;
+    });
+  };
+}
+
+// ---- Home --------------------------------------------------------------------
+
+export function createHomeTab(ctx: Ctx): View {
+  const { hub } = ctx;
+  const thermostats = CLIMATES.slice(0, 2).map((cfg) => createThermostat(hub, cfg));
+
+  // rain radar
+  const img = h("img", { class: "radar-img", alt: "", decoding: "async" });
+  img.hidden = true;
+  img.addEventListener("error", () => (img.hidden = true));
+  img.addEventListener("load", () => (img.hidden = false));
+  const radarSub = h("span", { class: "t-sub" });
+  const radar = h(
+    "div",
+    { class: "tile radar" },
+    img,
+    h("span", { class: "t-ico" }, icon("radar")),
+    h("span", { class: "t-txt" }, h("span", { class: "t-name" }, "Rain radar"), radarSub),
+  );
+  let radarKey = "";
+
+  // next trains
+  const trainRows = TRAINS.map((train) => {
+    const when = h("span", { class: "tr-time" });
+    const late = h("span", { class: "tr-late" });
+    const row = h(
+      "div",
+      { class: "tr-row" },
+      h("span", { class: "tr-route" }, `${short(train.from)} → ${short(train.to)}`),
+      when,
+      late,
+    );
+    return { train, row, when, late };
+  });
+  const trains = h(
+    "button",
+    { class: "tile trains", type: "button", "aria-label": "Transit" },
+    h("span", { class: "t-ico" }, icon("train")),
+    h("div", { class: "tr-list" }, ...trainRows.map((r) => r.row)),
+  );
+  onPress(trains, () => ctx.goTo("transit"));
+
+  // power and water: both open the Energy tab
+  const powerTrend = createTrend(hub, POWER);
+  const powerVal = h("span", { class: "big-num" });
+  const power = h(
+    "button",
+    { class: "tile power", type: "button", "aria-label": "Energy" },
+    h("span", { class: "t-ico" }, icon("bolt")),
+    powerTrend.el,
+    h("span", { class: "t-txt" }, powerVal, h("span", { class: "t-sub" }, "Power now")),
+  );
+  onPress(power, () => ctx.goTo("energy"));
+
+  const waterChart = h("div", { class: "trend" });
+  const waterVal = h("span", { class: "big-num" });
+  const waterSub = h("span", { class: "t-sub" }, "Water today");
+  const water = h(
+    "button",
+    { class: "tile power", type: "button", "aria-label": "Water" },
+    h("span", { class: "t-ico" }, icon("drop")),
+    waterChart,
+    h("span", { class: "t-txt" }, waterVal, waterSub),
+  );
+  onPress(water, () => ctx.goTo("energy"));
+  let waterOk = false;
+  const refreshWater = createChanges(hub, WATER.total, (points) => {
+    waterOk = points.length > 0;
+    if (!waterOk) return;
+    waterVal.textContent = fmtLitres(sumSince(points, midnightSec()));
+    waterSub.textContent = "Water today";
+    waterChart.replaceChildren(barChart(hourly(points)));
+  });
+
+  // next bin collection
+  const binsName = h("span", { class: "t-name" });
+  const binsSub = h("span", { class: "t-sub wrap" });
+  const bins = h(
+    "button",
+    { class: "tile", type: "button", "aria-label": "Bins" },
+    h("span", { class: "t-ico" }, icon("trash")),
+    h("span", { class: "t-txt" }, binsName, binsSub),
+  );
+  onPress(bins, () => ctx.goTo("agenda"));
+
+  const lights = HOME_LIGHTS.map((id) => createLightTile(ctx, LIGHTS.find((l) => l.entity === id) ?? { entity: id, name: id }));
+
+  // A tile whose entities are not in config.json is left out instead of showing empty.
+  radar.hidden = !RADAR;
+  trains.hidden = TRAINS.length === 0;
+  power.hidden = !POWER;
+  water.hidden = !WATER.total;
+  bins.hidden = BINS.length === 0;
+
+  const el = grid("home-grid", ...thermostats.map((t) => t.el), radar, trains, power, water, bins, ...lights.map((l) => l.el));
+
+  function update(): void {
+    thermostats.forEach((t) => t.update());
+    lights.forEach((l) => l.update());
+
+    const cam = hub.entities[RADAR];
+    const picture = typeof cam?.attributes.entity_picture === "string" ? cam.attributes.entity_picture : "";
+    radarSub.textContent = typeof cam?.attributes.hint === "string" ? cam.attributes.hint : cam ? "No rain expected" : "";
+    // The picture URL carries a token that Home Assistant rotates; reload every 3 minutes.
+    const key = `${picture}|${Math.floor(Date.now() / 180_000)}`;
+    if (picture && key !== radarKey) {
+      radarKey = key;
+      img.src = hassAsset(picture) + (picture.includes("?") ? "&" : "?") + `t=${Math.floor(Date.now() / 180_000)}`;
+    }
+
+    for (const r of trainRows) {
+      const e = hub.entities[r.train.entity];
+      const dep = departure(e);
+      r.when.textContent = dep ? hhmm(dep.at) : "–";
+      const late = delayOf(e);
+      r.late.textContent = late > 0 ? `+${late}` : "";
+      r.row.dataset.cancelled = e?.attributes.canceled ? "1" : "";
+    }
+
+    powerVal.textContent = fmtWatts(num(hub.entities[POWER]));
+    powerTrend.refresh();
+
+    refreshWater();
+    if (!waterOk) {
+      // No history yet (or none available): show the meter's own running total instead.
+      const raw = num(hub.entities[WATER.total]);
+      waterVal.textContent = fmtLitres(raw);
+      waterSub.textContent = raw === null ? "Water" : "Water total";
+    }
+
+    const next = BINS.map((b) => ({ b, days: Number(hub.entities[b.entity]?.attributes.days) })).filter((x) => Number.isFinite(x.days));
+    if (next.length) {
+      const soonest = Math.min(...next.map((x) => x.days));
+      binsName.textContent = dayLabel(new Date(Date.now() + soonest * 86_400_000));
+      binsSub.textContent = next
+        .filter((x) => x.days === soonest)
+        .map((x) => x.b.short)
+        .join(", ");
+    } else {
+      binsName.textContent = "Bins";
+      binsSub.textContent = "";
+    }
+  }
+
+  return { el, update };
+}
+
+// ---- Lights ------------------------------------------------------------------
+
+export function createLightsTab(ctx: Ctx): View {
+  const tiles = LIGHTS.map((cfg) => createLightTile(ctx, cfg));
+  const el = grid("lights-grid", ...tiles.map((t) => t.el));
+  return { el, update: () => tiles.forEach((t) => t.update()) };
+}
+
+// ---- Climate -----------------------------------------------------------------
+
+export function createClimateTab(ctx: Ctx): View {
+  const { hub } = ctx;
+  const thermostats = CLIMATES.map((cfg) => createThermostat(hub, cfg, true));
+  const trends = TRENDS.map((cfg) => {
+    const trend = createTrend(hub, cfg.temp);
+    const temp = h("span", { class: "big-num sm" });
+    const hum = h("span", { class: "t-sub" });
+    const el = h("div", { class: "tile trendtile" }, trend.el, h("span", { class: "t-name" }, cfg.name), h("span", { class: "t-txt" }, temp, hum));
+    return { cfg, el, temp, hum, trend };
+  });
+  const el = grid("climate-grid", ...thermostats.map((t) => t.el), ...trends.map((t) => t.el));
+
+  function update(): void {
+    thermostats.forEach((t) => t.update());
+    for (const t of trends) {
+      const temp = num(hub.entities[t.cfg.temp]);
+      const hum = num(hub.entities[t.cfg.hum]);
+      t.temp.textContent = temp === null ? "–" : `${fmt(temp)}°`;
+      t.hum.textContent = hum === null ? "" : `${fmt(hum, 0)}% humidity`;
+      t.trend.refresh();
+    }
+  }
+  return { el, update };
+}
+
+// ---- Switches ----------------------------------------------------------------
+
+const WEEK: [string, string][] = [
+  ["mon", "M"],
+  ["tue", "T"],
+  ["wed", "W"],
+  ["thu", "T"],
+  ["fri", "F"],
+  ["sat", "S"],
+  ["sun", "S"],
+];
+
+export function createSwitchesTab(ctx: Ctx): View {
+  const { hub } = ctx;
+  const el = grid("switches-grid");
+
+  // Schedules are found by id prefix, so a new Scheduler entry appears without a rebuild.
+  const cards = new Map<string, { el: HTMLElement; update: () => void }>();
+  const fixed: { el: HTMLElement; update: () => void }[] = [];
+
+  function scheduleCard(entity: string, fallback: string, fixedName = false) {
+    const name = h("span", { class: "t-name" });
+    const when = h("span", { class: "t-sub" });
+    const days = h("div", { class: "days" }, ...WEEK.map(([key, letter]) => h("span", { class: "day", "data-day": key }, letter)));
+    const knob = h("span", { class: "knob" });
+    const sw = h("span", { class: "switch", role: "switch" }, knob);
+    const button = h(
+      "button",
+      { class: "tile sched", type: "button", "aria-label": fallback },
+      h("span", { class: "t-ico" }, icon("clock")),
+      sw,
+      h("span", { class: "t-txt" }, name, when, days),
+    );
+    onPress(button, () => void hub.call("switch", "toggle", entity));
+    return {
+      el: button,
+      update: () => {
+        const e = hub.entities[entity];
+        if (!e) {
+          button.dataset.state = "missing";
+          name.textContent = fallback;
+          when.textContent = "Not found";
+          return;
+        }
+        const on = e.state === "on";
+        button.dataset.state = e.state === "unavailable" ? "unavailable" : on ? "on" : "off";
+        sw.setAttribute("aria-checked", String(on));
+        name.textContent = fixedName ? fallback : String(e.attributes.friendly_name ?? fallback).replace(/^Scheduler\s+/i, "");
+        const weekdays = (e.attributes.weekdays as string[] | undefined) ?? [];
+        days.hidden = weekdays.length === 0;
+        days.querySelectorAll<HTMLElement>(".day").forEach((d) => d.classList.toggle("on", weekdays.includes(d.dataset.day ?? "")));
+        const slots = (e.attributes.timeslots as string[] | undefined) ?? [];
+        const next = parseHaDate(e.attributes.next_trigger);
+        const times = slots.map((s) => s.slice(0, 5)).join(", ");
+        when.textContent = !on
+          ? times
+            ? `Paused · ${times}`
+            : "Off"
+          : next
+            ? `Next ${dayLabel(next.date)} ${hhmm(next.date)}`
+            : times || "Active";
+      },
+    };
+  }
+
+  const heater = scheduleCard(HEATER_TIMER.entity, HEATER_TIMER.name, true);
+  fixed.push(heater);
+
+  const windows = WINDOWS.map((cfg) => {
+    const { el: tile, sub } = simpleTile(icon("window"), cfg.name);
+    return {
+      el: tile,
+      update: () => {
+        const e = hub.entities[cfg.entity];
+        const open = !!e && /open/i.test(e.state);
+        tile.dataset.state = !e ? "missing" : open ? "on" : "off";
+        sub.textContent = !e ? "Not found" : open ? "Open them" : "Keep closed";
+      },
+    };
+  });
+  const plugs = PLUGS.map((cfg) => toggleTile(ctx, cfg.entity, cfg.name, "plug"));
+  fixed.push(...windows, ...plugs);
+
+  function sync(): void {
+    const ids = Object.keys(hub.entities)
+      .filter((id) => id.startsWith(SCHEDULE_PREFIX))
+      .sort();
+    if (ids.length !== cards.size || ids.some((id) => !cards.has(id))) {
+      cards.clear();
+      for (const id of ids) cards.set(id, scheduleCard(id, id));
+      el.replaceChildren(...[...cards.values()].map((c) => c.el), heater.el, ...windows.map((w) => w.el), ...plugs.map((p) => p.el));
+    }
+  }
+
+  // First paint: the fixed tiles even before the live list is known.
+  el.replaceChildren(heater.el, ...windows.map((w) => w.el), ...plugs.map((p) => p.el));
+
+  return {
+    el,
+    update: () => {
+      sync();
+      cards.forEach((c) => c.update());
+      fixed.forEach((f) => f.update());
+    },
+  };
+}
+
+// ---- Appliances --------------------------------------------------------------
+
+const VACUUM_STATE: Record<string, string> = {
+  docked: "Docked",
+  cleaning: "Cleaning",
+  returning: "Returning to dock",
+  paused: "Paused",
+  idle: "Idle",
+  error: "Needs attention",
+};
+
+const WASHER_STATE: Record<string, string> = {
+  none: "Idle",
+  wash: "Washing",
+  rinse: "Rinsing",
+  spin: "Spinning",
+  pre_wash: "Pre-wash",
+  drying: "Drying",
+  cooling: "Cooling down",
+  finish: "Finished",
+  delay_wash: "Delayed start",
+  weight_sensing: "Weighing",
+  ai_wash: "Washing",
+  ai_rinse: "Rinsing",
+  ai_spin: "Spinning",
+};
+
+function tvApp(raw: unknown): string {
+  const id = String(raw ?? "").toLowerCase();
+  if (!id) return "";
+  if (id.includes("vtm")) return "VTM GO";
+  if (id.includes("netflix")) return "Netflix";
+  if (id.includes("youtube")) return "YouTube";
+  if (id.includes("disney")) return "Disney+";
+  if (id.includes("vrt")) return "VRT MAX";
+  return "";
+}
+
+export function createAppliancesTab(ctx: Ctx): View {
+  const { hub } = ctx;
+
+  // vacuum (2 x 2)
+  const vName = h("span", { class: "t-name" }, VACUUM.name);
+  const vState = h("span", { class: "t-sub" });
+  const vBattery = h("span", { class: "big-num" });
+  const start = h("button", { class: "pill", type: "button" }, icon("play"), "Start");
+  const dock = h("button", { class: "pill", type: "button" }, icon("dock"), "Dock");
+  onPress(start, () => void hub.call("vacuum", "start", VACUUM.entity));
+  onPress(dock, () => void hub.call("vacuum", "return_to_base", VACUUM.entity));
+  const vacuum = h(
+    "div",
+    { class: "tile vacuum" },
+    h("span", { class: "t-ico" }, icon("vacuum")),
+    h("div", { class: "vac-main" }, vBattery, h("span", { class: "t-sub" }, "battery")),
+    h("span", { class: "t-txt" }, vName, vState),
+    h("div", { class: "vac-actions" }, start, dock),
+  );
+
+  // consumables (2 x 1)
+  const filter = h("span", { class: "wear-v" });
+  const brush = h("span", { class: "wear-v" });
+  const filterBar = h("i", {});
+  const brushBar = h("i", {});
+  const wear = h(
+    "div",
+    { class: "tile wear" },
+    h("div", { class: "wear-row" }, h("span", { class: "t-name" }, "Filter"), filter, h("span", { class: "t-bar" }, filterBar)),
+    h("div", { class: "wear-row" }, h("span", { class: "t-name" }, "Brush"), brush, h("span", { class: "t-bar" }, brushBar)),
+  );
+
+  // washer
+  const washer = simpleTile(icon("washer"), "Washer");
+  // TV
+  const tvTile = simpleTile(icon("tv"), "TV");
+  const tv = h("button", { class: "tile", type: "button", "aria-label": "TV" }, ...Array.from(tvTile.el.childNodes));
+  onPress(tv, () => {
+    const e = hub.entities[TV];
+    void hub.call("media_player", e?.state === "off" ? "turn_on" : "turn_off", TV);
+  });
+
+  // music (2 x 1)
+  const mTitle = h("span", { class: "t-name" }, "Spotify");
+  const mSub = h("span", { class: "t-sub" });
+  const mPrev = h("button", { class: "round", type: "button", "aria-label": "Previous" }, icon("prev"));
+  const mPlay = h("button", { class: "round big", type: "button", "aria-label": "Play or pause" }, icon("play"));
+  const mNext = h("button", { class: "round", type: "button", "aria-label": "Next" }, icon("next"));
+  onPress(mPrev, () => void hub.call("media_player", "media_previous_track", SPOTIFY));
+  onPress(mPlay, () => void hub.call("media_player", "media_play_pause", SPOTIFY));
+  onPress(mNext, () => void hub.call("media_player", "media_next_track", SPOTIFY));
+  const music = h(
+    "div",
+    { class: "tile music" },
+    h("span", { class: "t-ico" }, icon("music")),
+    h("div", { class: "m-ctl" }, mPrev, mPlay, mNext),
+    h("span", { class: "t-txt" }, mTitle, mSub),
+  );
+
+  // fridge + bathroom
+  const fridge = simpleTile(icon("fridge"), "Fridge");
+  const bath = simpleTile(icon("drop"), "Bathroom");
+
+  const el = grid("appliances-grid", vacuum, washer.el, tv, music, wear, fridge.el, bath.el);
+
+  function update(): void {
+    const v = hub.entities[VACUUM.entity];
+    const vs = v?.state ?? "";
+    vacuum.dataset.state = vs === "cleaning" || vs === "returning" ? "on" : vs === "error" ? "bad" : "off";
+    vState.textContent = !v ? "Not found" : (VACUUM_STATE[vs] ?? vs);
+    const battery = Number(v?.attributes.battery_level);
+    vBattery.textContent = Number.isFinite(battery) ? `${battery}%` : "–";
+    start.disabled = vs === "cleaning";
+    dock.disabled = vs === "docked" || vs === "returning";
+    const f = Number(v?.attributes["filter.filter_life_level"]);
+    const b = Number(v?.attributes["brush_cleaner.brush_life_level"]);
+    filter.textContent = Number.isFinite(f) ? `${f}% left` : "–";
+    brush.textContent = Number.isFinite(b) ? `${b}% left` : "–";
+    filterBar.style.width = `${Number.isFinite(f) ? f : 0}%`;
+    brushBar.style.width = `${Number.isFinite(b) ? b : 0}%`;
+    wear.dataset.low = (Number.isFinite(f) && f < 20) || (Number.isFinite(b) && b < 20) ? "1" : "";
+
+    const w = hub.entities[WASHER.state];
+    const job = w?.state ?? "";
+    const running = !!w && job !== "none" && job !== "finish" && !isUnavailable(w);
+    washer.el.dataset.state = running ? "on" : "off";
+    if (!w) washer.sub.textContent = "Not found";
+    else if (running) {
+      const done = parseHaDate(hub.entities[WASHER.done]?.state);
+      washer.sub.textContent = `${WASHER_STATE[job] ?? job}${done && done.date.getTime() > Date.now() ? ` · done ${hhmm(done.date)}` : ""}`;
+    } else washer.sub.textContent = WASHER_STATE[job] ?? "Idle";
+
+    const t = hub.entities[TV];
+    tv.dataset.state = !t ? "missing" : t.state === "on" || t.state === "playing" || t.state === "paused" ? "on" : "off";
+    tvTile.sub.textContent = !t ? "Not found" : t.state === "off" ? "Off" : tvApp(t.attributes.app_name ?? t.attributes.app_id) || "On";
+
+    const m = hub.entities[SPOTIFY];
+    const playing = m?.state === "playing";
+    music.dataset.state = playing ? "on" : "off";
+    mTitle.textContent = typeof m?.attributes.media_title === "string" ? m.attributes.media_title : "Spotify";
+    mSub.textContent = !m ? "Not found" : playing || m.state === "paused" ? String(m.attributes.media_artist ?? "") : "Nothing playing";
+    mPlay.replaceChildren(icon(playing ? "pause" : "play"));
+    const controllable = !!m && (playing || m.state === "paused");
+    mPrev.disabled = !controllable;
+    mNext.disabled = !controllable;
+    mPlay.disabled = !controllable;
+
+    const ft = num(hub.entities[FRIDGE.temp]);
+    const fh = num(hub.entities[FRIDGE.hum]);
+    fridge.el.dataset.state = ft !== null && ft > 8 ? "bad" : "off";
+    fridge.sub.textContent = ft === null ? "–" : `${fmt(ft)}°${fh === null ? "" : ` · ${fmt(fh, 0)}%`}`;
+    const bt = num(hub.entities[BATHROOM.temp]);
+    const bh = num(hub.entities[BATHROOM.hum]);
+    bath.el.dataset.state = bh !== null && bh > 70 ? "warn" : "off";
+    bath.sub.textContent = bt === null ? "–" : `${fmt(bt)}°${bh === null ? "" : ` · ${fmt(bh, 0)}%`}`;
+  }
+
+  return { el, update };
+}
+
+// ---- Energy ------------------------------------------------------------------
+
+/** A small figure tile: big number, label underneath. */
+function statTile(iconName: string, label: string) {
+  const value = h("span", { class: "big-num sm" });
+  const sub = h("span", { class: "t-sub" }, label);
+  const el = h("div", { class: "tile" }, h("span", { class: "t-ico" }, icon(iconName)), h("span", { class: "t-txt" }, value, sub));
+  return { el, value, sub };
+}
+
+export function createEnergyTab(ctx: Ctx): View {
+  const { hub } = ctx;
+  const axis = () => h("div", { class: "axis" }, h("span", {}, "24 h ago"), h("span", {}, "now"));
+
+  // power: live number, 24 h line
+  const powerTrend = createTrend(hub, ENERGY.power);
+  const powerVal = h("span", { class: "big-num xl" });
+  const power = h(
+    "div",
+    { class: "tile energycard" },
+    h("div", { class: "ec-head" }, icon("bolt"), h("span", { class: "t-name" }, "Power")),
+    powerVal,
+    h("span", { class: "t-sub" }, "Right now"),
+    h("div", { class: "ec-chart" }, powerTrend.el, axis()),
+  );
+
+  // water: today's litres, hourly bars
+  const waterChart = h("div", { class: "trend" });
+  const waterVal = h("span", { class: "big-num xl" });
+  const waterSub = h("span", { class: "t-sub" }, "Today");
+  const water = h(
+    "div",
+    { class: "tile energycard water" },
+    h("div", { class: "ec-head" }, icon("drop"), h("span", { class: "t-name" }, "Water")),
+    waterVal,
+    waterSub,
+    h("div", { class: "ec-chart" }, waterChart, axis()),
+  );
+
+  const today = statTile("bolt", "Electricity today");
+  const peak = statTile("up", "Peak this month");
+  const avg = statTile("clock", "Quarter-hour average");
+  const hour = statTile("drop", "Water, last hour");
+
+  let waterOk = false;
+  const refreshWater = createChanges(hub, WATER.total, (points) => {
+    waterOk = points.length > 0;
+    waterVal.textContent = waterOk ? fmtLitres(sumSince(points, midnightSec())) : "–";
+    waterSub.textContent = waterOk ? "Today" : "No history available yet";
+    hour.value.textContent = waterOk ? fmtLitres(sumSince(points, Date.now() / 1000 - 3600)) : "–";
+    waterChart.replaceChildren(barChart(hourly(points)));
+  });
+  const refreshElectricity = createChanges(hub, ENERGY.total, (points) => {
+    today.value.textContent = points.length ? `${fmt(sumSince(points, midnightSec()), 1)} kWh` : "–";
+  });
+
+  const el = grid("energy-grid", power, water, today.el, peak.el, avg.el, hour.el);
+
+  function update(): void {
+    powerVal.textContent = fmtWatts(num(hub.entities[ENERGY.power]));
+    powerTrend.refresh();
+    refreshWater();
+    refreshElectricity();
+
+    const peakW = num(hub.entities[ENERGY.peak]);
+    const avgW = num(hub.entities[ENERGY.avg]);
+    peak.value.textContent = fmtWatts(peakW);
+    avg.value.textContent = fmtWatts(avgW);
+    // Belgium bills on the highest quarter-hour of the month: flag when this one is on top.
+    const record = peakW !== null && avgW !== null && peakW > 0 && avgW >= peakW;
+    avg.el.dataset.state = record ? "warn" : "off";
+    avg.sub.textContent = record ? "New monthly peak" : "Quarter-hour average";
+  }
+
+  return { el, update };
+}
+
+// ---- Transit -----------------------------------------------------------------
+
+export function createTransitTab(ctx: Ctx): View {
+  const { hub } = ctx;
+  const cards = TRAINS.map((train) => {
+    const route = h("span", { class: "t-name" }, `${train.from} → ${train.to}`);
+    const left = h("span", { class: "big-num xl" });
+    const unit = h("span", { class: "t-sub" });
+    const at = h("span", { class: "tc-at" });
+    const dir = h("span", { class: "chip" });
+    const plat = h("span", { class: "chip" });
+    const status = h("span", { class: "chip" });
+    const bar = h("i", {});
+    const el = h(
+      "div",
+      { class: "tile traincard" },
+      h("span", { class: "t-ico" }, icon("train")),
+      route,
+      h("div", { class: "tc-main" }, left, unit),
+      at,
+      h("span", { class: "t-bar" }, bar),
+      h("div", { class: "chips" }, dir, plat, status),
+    );
+    return { train, el, left, unit, at, dir, plat, status, bar };
+  });
+  const el = grid("transit-grid", ...cards.map((c) => c.el));
+
+  function update(): void {
+    for (const c of cards) {
+      const e = hub.entities[c.train.entity];
+      const dep = departure(e);
+      const late = delayOf(e);
+      const cancelled = !!e?.attributes.canceled;
+      c.el.dataset.state = cancelled ? "bad" : late > 0 ? "warn" : "off";
+      c.left.textContent = dep ? String(dep.left) : "–";
+      c.unit.textContent = dep ? (dep.left === 1 ? "minute" : "minutes") : e ? "" : "Not found";
+      c.at.textContent = dep ? `Departs ${hhmm(dep.at)}` : "";
+      c.dir.textContent = e?.attributes.direction ? `Towards ${e.attributes.direction}` : "";
+      c.plat.textContent = e?.attributes.platform_departing ? `Platform ${e.attributes.platform_departing}` : "";
+      c.plat.hidden = !c.plat.textContent;
+      c.status.textContent = cancelled ? "Cancelled" : late > 0 ? `${late} min late` : "On time";
+      c.status.dataset.tone = cancelled ? "bad" : late > 0 ? "warn" : "good";
+      c.bar.style.width = dep ? `${Math.max(4, Math.min(100, 100 - (dep.left / 60) * 100))}%` : "0";
+    }
+  }
+  return { el, update };
+}
+
+// ---- Agenda ------------------------------------------------------------------
+
+interface AgendaEvent {
+  when: Date;
+  allDay: boolean;
+  title: string;
+}
+
+interface TodoItem {
+  uid: string;
+  summary: string;
+  due?: string;
+}
+
+export function createAgendaTab(ctx: Ctx): View {
+  const { hub } = ctx;
+
+  // bins: always from the sensors, no extra calls
+  const binsList = h("div", { class: "list" });
+  const bins = h("div", { class: "tile panelcard" }, h("div", { class: "pc-head" }, icon("trash"), h("span", { class: "t-name" }, "Bins")), binsList);
+
+  // events
+  const eventsList = h("div", { class: "list" });
+  const events = h("div", { class: "tile panelcard" }, h("div", { class: "pc-head" }, icon("calendar"), h("span", { class: "t-name" }, "Coming up")), eventsList);
+  let eventData: AgendaEvent[] = [];
+  let eventsLoaded = false;
+
+  // reminders
+  const todoList = h("div", { class: "list" });
+  const todoCount = h("span", { class: "t-sub" });
+  const todos = h("div", { class: "tile panelcard" }, h("div", { class: "pc-head" }, icon("bell"), h("span", { class: "t-name" }, "Reminders"), todoCount), todoList);
+  let todoData: TodoItem[] = [];
+  let todosLoaded = false;
+
+  const loadEvents = every(10 * 60_000, async () => {
+    const start = new Date();
+    const end = new Date(start.getTime() + 21 * 86_400_000);
+    const response = await hub.service("calendar", "get_events", { start_date_time: start.toISOString(), end_date_time: end.toISOString() }, { entity_id: CALENDARS });
+    const found: AgendaEvent[] = [];
+    for (const key of Object.keys(response)) {
+      const list = ((response[key] as { events?: Record<string, unknown>[] })?.events ?? []) as Record<string, unknown>[];
+      for (const ev of list) {
+        const s = parseHaDate(ev.start);
+        if (s) found.push({ when: s.date, allDay: s.allDay, title: String(ev.summary ?? "Event") });
+      }
+    }
+    found.sort((a, b) => a.when.getTime() - b.when.getTime());
+    eventData = found;
+    eventsLoaded = true;
+    renderEvents();
+  });
+
+  const loadTodos = every(5 * 60_000, async () => {
+    const response = await hub.service("todo", "get_items", { status: "needs_action" }, { entity_id: REMINDERS });
+    const items = ((response[REMINDERS] as { items?: Record<string, unknown>[] })?.items ?? []) as Record<string, unknown>[];
+    todoData = items.map((i) => ({ uid: String(i.uid ?? i.summary), summary: String(i.summary ?? ""), due: typeof i.due === "string" ? i.due : undefined }));
+    todosLoaded = true;
+    renderTodos();
+  });
+
+  function renderEvents(): void {
+    const now = new Date();
+    const upcoming = eventData.filter((ev) => ev.allDay || ev.when.getTime() > now.getTime() - 3_600_000).slice(0, 7);
+    eventsList.replaceChildren(
+      ...(upcoming.length
+        ? upcoming.map((ev) =>
+            h("div", { class: "li" }, h("span", { class: "li-main" }, ev.title), h("span", { class: "li-meta" }, `${dayLabel(ev.when, now)}${ev.allDay ? "" : ` · ${hhmm(ev.when)}`}`)),
+          )
+        : [h("div", { class: "empty" }, eventsLoaded ? "Nothing in the next three weeks" : "Loading…")]),
+    );
+  }
+
+  function renderTodos(): void {
+    todoCount.textContent = todosLoaded ? String(todoData.length) : "";
+    todoList.replaceChildren(
+      ...(todoData.length
+        ? todoData.slice(0, 7).map((item) => {
+            const row = h(
+              "button",
+              { class: "li check", type: "button", "aria-label": `Done: ${item.summary}` },
+              h("span", { class: "tick" }, icon("check")),
+              h("span", { class: "li-main" }, item.summary),
+              item.due ? h("span", { class: "li-meta" }, parseHaDate(item.due) ? dayLabel(parseHaDate(item.due)!.date) : "") : null,
+            );
+            onPress(row, () => {
+              row.classList.add("done");
+              todoData = todoData.filter((t) => t.uid !== item.uid);
+              void hub.call("todo", "update_item", REMINDERS, { item: item.uid, status: "completed" }).then(() => window.setTimeout(() => loadTodos(true), 800));
+              window.setTimeout(renderTodos, 350);
+            });
+            return row;
+          })
+        : [h("div", { class: "empty" }, todosLoaded ? "All done" : "Loading…")]),
+    );
+  }
+
+  function renderBins(): void {
+    const rows = BINS.map((b) => ({ b, days: Number(hub.entities[b.entity]?.attributes.days) }))
+      .filter((x) => Number.isFinite(x.days))
+      .sort((a, c) => a.days - c.days);
+    binsList.replaceChildren(
+      ...(rows.length
+        ? rows.map(({ b, days }) =>
+            h(
+              "div",
+              { class: days <= 1 ? "li soon" : "li" },
+              h("span", { class: "dot" }),
+              h("span", { class: "li-main" }, b.name),
+              h("span", { class: "li-meta" }, dayLabel(new Date(Date.now() + days * 86_400_000))),
+            ),
+          )
+        : [h("div", { class: "empty" }, "No collection dates")]),
+    );
+    binsList.querySelectorAll<HTMLElement>(".dot").forEach((dot, i) => dot.style.setProperty("--dot", rows[i].b.color));
+  }
+
+  const el = grid("agenda-grid", bins, events, todos);
+  renderEvents();
+  renderTodos();
+
+  return {
+    el,
+    update: () => {
+      renderBins();
+      if (hub.status === "online" && Object.keys(hub.entities).length) {
+        loadEvents();
+        loadTodos();
+      }
+      renderEvents(); // re-filters past events as time moves on
+    },
+  };
+}

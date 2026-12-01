@@ -1,0 +1,197 @@
+{
+  "_help": "Copy to config.json next to index.html and replace the entity IDs with your own. Delete any part you do not use. 'repo' is the GitHub owner/name that publishes releases (leave empty to turn update checks off).",
+  "repo": "",
+  "lights": [
+    {
+      "entity": "light.living_room",
+      "name": "Living room"
+    },
+    {
+      "entity": "light.hallway",
+      "name": "Hallway"
+    },
+    {
+      "entity": "light.bedroom",
+      "name": "Bedroom"
+    },
+    {
+      "entity": "light.kitchen",
+      "name": "Kitchen"
+    },
+    {
+      "entity": "light.floor_lamp",
+      "name": "Floor lamp"
+    },
+    {
+      "entity": "light.table_lamp",
+      "name": "Table lamp"
+    },
+    {
+      "entity": "light.window",
+      "name": "Window"
+    },
+    {
+      "entity": "light.decoration",
+      "name": "Decoration"
+    }
+  ],
+  "homeLights": [
+    "light.living_room"
+  ],
+  "allLightsOff": "script.all_lights_off",
+  "outside": {
+    "temp": "sensor.outside_temp",
+    "weather": "weather.home"
+  },
+  "rooms": [
+    {
+      "label": "Living",
+      "temp": "sensor.living_temperature",
+      "hum": "sensor.living_humidity"
+    },
+    {
+      "label": "Bedroom",
+      "temp": "sensor.bedroom_temperature",
+      "hum": "sensor.bedroom_humidity",
+      "heater": "climate.bedroom"
+    }
+  ],
+  "air": {
+    "co2": "sensor.living_co2",
+    "pm25": "sensor.living_pm25"
+  },
+  "climates": [
+    {
+      "entity": "climate.bedroom",
+      "name": "Bedroom"
+    },
+    {
+      "entity": "climate.living",
+      "name": "Living"
+    }
+  ],
+  "trends": [
+    {
+      "name": "Living",
+      "temp": "sensor.living_temperature",
+      "hum": "sensor.living_humidity"
+    },
+    {
+      "name": "Bedroom",
+      "temp": "sensor.bedroom_temperature",
+      "hum": "sensor.bedroom_humidity"
+    },
+    {
+      "name": "Bathroom",
+      "temp": "sensor.bathroom_temperature",
+      "hum": "sensor.bathroom_humidity"
+    },
+    {
+      "name": "Outside",
+      "temp": "sensor.outside_temp",
+      "hum": "sensor.outside_hum"
+    }
+  ],
+  "power": "sensor.grid_power",
+  "radar": "camera.rain_radar",
+  "water": {
+    "total": "sensor.water_total"
+  },
+  "energy": {
+    "total": "sensor.grid_energy_total",
+    "peak": "sensor.grid_peak_demand",
+    "avg": "sensor.grid_average_demand"
+  },
+  "schedulePrefix": "switch.schedule_",
+  "heaterTimer": {
+    "entity": "switch.bedroom_heater_timer",
+    "name": "Bedroom heater timer"
+  },
+  "windows": [
+    {
+      "entity": "sensor.window_advice_living",
+      "name": "Living windows"
+    },
+    {
+      "entity": "sensor.window_advice_bedroom",
+      "name": "Bedroom windows"
+    }
+  ],
+  "plugs": [
+    {
+      "entity": "switch.plug_a",
+      "name": "Plug A"
+    },
+    {
+      "entity": "switch.plug_b",
+      "name": "Plug B"
+    }
+  ],
+  "vacuum": {
+    "entity": "vacuum.robot",
+    "name": "Robot vacuum"
+  },
+  "washer": {
+    "state": "sensor.washer_job_state",
+    "done": "sensor.washer_completion_time"
+  },
+  "tv": "media_player.tv",
+  "spotify": "media_player.spotify",
+  "fridge": {
+    "temp": "sensor.fridge_temperature",
+    "hum": "sensor.fridge_humidity"
+  },
+  "bathroom": {
+    "temp": "sensor.bathroom_temperature",
+    "hum": "sensor.bathroom_humidity"
+  },
+  "trains": [
+    {
+      "entity": "sensor.train_a_to_b",
+      "from": "Station A",
+      "to": "Station B"
+    },
+    {
+      "entity": "sensor.train_b_to_a",
+      "from": "Station B",
+      "to": "Station A"
+    }
+  ],
+  "bins": [
+    {
+      "entity": "sensor.bin_general",
+      "name": "General waste",
+      "short": "Waste",
+      "color": "#9aa7ab"
+    },
+    {
+      "entity": "sensor.bin_plastic",
+      "name": "Plastic & cans",
+      "short": "Plastic",
+      "color": "#66c3fa"
+    },
+    {
+      "entity": "sensor.bin_organic",
+      "name": "Organic",
+      "short": "Organic",
+      "color": "#8fc13a"
+    },
+    {
+      "entity": "sensor.bin_glass",
+      "name": "Glass",
+      "short": "Glass",
+      "color": "#f08a56"
+    },
+    {
+      "entity": "sensor.bin_paper",
+      "name": "Paper",
+      "short": "Paper",
+      "color": "#fec91b"
+    }
+  ],
+  "calendars": [
+    "calendar.personal",
+    "calendar.household"
+  ],
+  "reminders": "todo.reminders"
+}

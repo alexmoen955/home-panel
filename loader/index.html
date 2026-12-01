@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="icon" href="data:," />
+    <title>Home panel</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #12082e; color: #fff; font-family: system-ui, sans-serif; }
+      #boot { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; font-size: 18px; color: rgb(255 255 255 / 0.6); }
+      #boot[hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="boot">Starting…</div>
+    <!--
+      This file stays on your Home Assistant and almost never changes. It runs one release of
+      the panel: the one pinned in this browser (set by the Update button), else the last one
+      that worked, else the copy in ./local/ that came with the install. If a release does not
+      start, it is forgotten and the next older copy is used.
+    -->
+    <script>
+      (async function () {
+        // These names are shared with src/update.ts.
+        var PIN = "panelPin"; // tag chosen by the Update button
+        var GOOD = "panelGood"; // last tag that started fine
+        var FAILED = "panelFailed"; // a tag that did not start
+        var SKIP = "panelSkip"; // sessionStorage: a tag we could not reach right now
+        var TAG = /^v\d+\.\d+\.\d+$/;
+        var boot = document.getElementById("boot");
+        var say = function (text) {
+          boot.hidden = !text;
+          boot.textContent = text || "";
+        };
+        var local = {
+          get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+          set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+          del: function (k) { try { localStorage.removeItem(k); } catch (e) {} },
+        };
+        var session = {
+          get: function (k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
+          set: function (k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} },
+          del: function (k) { try { sessionStorage.removeItem(k); } catch (e) {} },
+        };
+
+        // 1. config.json names the GitHub repository that publishes releases.
+        var config = null;
+        try {
+          var res = await fetch("./config.json", { cache: "no-store" });
+          if (res.ok) config = await res.json();
+        } catch (e) {}
+        var repo = config && typeof config.repo === "string" ? config.repo.trim() : "";
+        var repoOk = /^[\w.-]+\/[\w.-]+$/.test(repo);
+
+        // Keep in step with bundleUrl() in src/update.ts.
+        function urlFor(source, file) {
+          return source === "local" ? "./local/" + file : "https://cdn.jsdelivr.net/gh/" + repo + "@dist-" + source + "/" + file;
+        }
+
+        // 2. Which copy to run: pinned release, last good release, bundled copy.
+        var skip = session.get(SKIP);
+        var order = [];
+        [local.get(PIN), local.get(GOOD)].forEach(function (tag) {
+          if (repoOk && tag && TAG.test(tag) && tag !== skip && order.indexOf(tag) < 0) order.push(tag);
+        });
+        order.push("local");
+        var source = order[0];
+
+        // While running a fallback because the CDN could not be reached, look again later.
+        if (skip && source !== skip) {
+          setTimeout(function () {
+            session.del(SKIP);
+            location.reload();
+          }, 5 * 60 * 1000);
+        }
+
+        // 3. Run it. The app calls __PANEL__.ok() once its first screen is drawn.
+        function run(src) {
+          return new Promise(function (resolve, reject) {
+            var done = false;
+            var finish = function (ok, why) {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              window.removeEventListener("error", onError);
+              ok ? resolve() : reject(new Error(why));
+            };
+            var scriptUrl = new URL(urlFor(src, "app.js"), location.href).href;
+            var onError = function (event) {
+              if (event.filename === scriptUrl) finish(false, event.message || "error");
+            };
+            window.addEventListener("error", onError);
+            var timer = setTimeout(function () { finish(false, "timeout"); }, 25000);
+            window.__PANEL__ = {
+              source: src,
+              config: config || undefined,
+              ok: function () { say(""); finish(true); },
+            };
+            var css = document.createElement("link");
+            css.rel = "stylesheet";
+            css.href = urlFor(src, "app.css");
+            document.head.appendChild(css);
+            var script = document.createElement("script");
+            script.type = "module";
+            script.src = urlFor(src, "app.js");
+            script.crossOrigin = "anonymous";
+            script.onerror = function () { finish(false, "load"); };
+            document.head.appendChild(script);
+          });
+        }
+
+        try {
+          await run(source);
+          if (source !== "local") local.set(GOOD, source);
+        } catch (failure) {
+          if (source === "local") {
+            say("The panel could not start. Trying again in 30 seconds…");
+            setTimeout(function () { location.reload(); }, 30000);
+            return;
+          }
+          // Is the release itself broken, or is the CDN just out of reach right now?
+          var reachable = true;
+          try {
+            await fetch(urlFor(source, "app.js"), { cache: "no-store" });
+          } catch (e) {
+            reachable = false;
+          }
+          if (reachable) {
+            local.set(FAILED, source);
+            if (local.get(PIN) === source) local.del(PIN);
+            if (local.get(GOOD) === source) local.del(GOOD);
+          } else {
+            session.set(SKIP, source);
+          }
+          location.reload();
+        }
+      })();
+    </script>
+  </body>
+</html>

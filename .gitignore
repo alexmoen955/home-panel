@@ -1,0 +1,8 @@
+node_modules/
+dist/
+install/
+*.zip
+.env
+.env.*
+# Your own entity IDs. Never commit this: copy config.example.json instead.
+config.json
