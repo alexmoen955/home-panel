@@ -112,7 +112,10 @@ export function createHomeTab(ctx: Ctx): View {
   const img = h("img", { class: "radar-img", alt: "", decoding: "async" });
   img.hidden = true;
   img.addEventListener("error", () => (img.hidden = true));
-  img.addEventListener("load", () => (img.hidden = false));
+  img.addEventListener("load", () => {
+    img.hidden = false;
+    frameRadar();
+  });
   const radarSub = h("span", { class: "t-sub" });
   const radar = h(
     "div",
@@ -122,6 +125,24 @@ export function createHomeTab(ctx: Ctx): View {
     h("span", { class: "t-txt" }, h("span", { class: "t-name" }, "Rain radar"), radarSub),
   );
   let radarKey = "";
+
+  // The picture is the map on top and a rain graph underneath. The tile is a wide strip, so
+  // only part of the picture fits: aim that part at the middle of Belgium (the home marker
+  // sits in its north-west) instead of the middle of the whole picture.
+  const FOCUS = { x: 0.5, y: 0.3 };
+  function frameRadar(): void {
+    const nw = img.naturalWidth;
+    const nh = img.naturalHeight;
+    const w = radar.clientWidth;
+    const hh = radar.clientHeight;
+    if (!nw || !nh || !w || !hh) return;
+    const scale = Math.max(w / nw, hh / nh);
+    const vw = w / scale; // the part of the picture that is visible, in picture pixels
+    const vh = hh / scale;
+    const at = (focus: number, size: number, visible: number) => (size > visible ? Math.min(100, Math.max(0, ((focus * size - visible / 2) / (size - visible)) * 100)) : 50);
+    img.style.objectPosition = `${at(FOCUS.x, nw, vw)}% ${at(FOCUS.y, nh, vh)}%`;
+  }
+  window.addEventListener("resize", frameRadar);
 
   // next trains
   const trainRows = TRAINS.map((train) => {
@@ -202,6 +223,7 @@ export function createHomeTab(ctx: Ctx): View {
     thermostats.forEach((t) => t.update());
     lights.forEach((l) => l.update());
 
+    frameRadar();
     const cam = hub.entities[RADAR];
     const picture = typeof cam?.attributes.entity_picture === "string" ? cam.attributes.entity_picture : "";
     radarSub.textContent = typeof cam?.attributes.hint === "string" ? cam.attributes.hint : cam ? "No rain expected" : "";
@@ -349,8 +371,9 @@ export function createSwitchesTab(ctx: Ctx): View {
     };
   }
 
-  const heater = scheduleCard(HEATER_TIMER.entity, HEATER_TIMER.name, true);
-  fixed.push(heater);
+  const heater = HEATER_TIMER.entity ? scheduleCard(HEATER_TIMER.entity, HEATER_TIMER.name, true) : null;
+  if (heater) fixed.push(heater);
+  const heaterEls = heater ? [heater.el] : [];
 
   const windows = WINDOWS.map((cfg) => {
     const { el: tile, sub } = simpleTile(icon("window"), cfg.name);
@@ -374,12 +397,12 @@ export function createSwitchesTab(ctx: Ctx): View {
     if (ids.length !== cards.size || ids.some((id) => !cards.has(id))) {
       cards.clear();
       for (const id of ids) cards.set(id, scheduleCard(id, id));
-      el.replaceChildren(...[...cards.values()].map((c) => c.el), heater.el, ...windows.map((w) => w.el), ...plugs.map((p) => p.el));
+      el.replaceChildren(...[...cards.values()].map((c) => c.el), ...heaterEls, ...windows.map((w) => w.el), ...plugs.map((p) => p.el));
     }
   }
 
   // First paint: the fixed tiles even before the live list is known.
-  el.replaceChildren(heater.el, ...windows.map((w) => w.el), ...plugs.map((p) => p.el));
+  el.replaceChildren(...heaterEls, ...windows.map((w) => w.el), ...plugs.map((p) => p.el));
 
   return {
     el,
@@ -628,6 +651,45 @@ export function createEnergyTab(ctx: Ctx): View {
 
 // ---- Transit -----------------------------------------------------------------
 
+/** A De Lijn stop sensor: the integration puts the stop and the next passages in its attributes. */
+const isDeLijn = (e: { entity_id: string; attributes: Record<string, unknown> }): boolean =>
+  e.entity_id.startsWith("sensor.") && e.attributes.stopname !== undefined && e.attributes.line_number_public !== undefined;
+
+interface Passage {
+  line: string;
+  to: string;
+  at: Date;
+  late: number;
+  live: boolean;
+  cancelled: boolean;
+  back: string;
+  front: string;
+}
+
+const hex = (value: unknown, fallback: string): string => (typeof value === "string" && /^[0-9a-f]{6}$/i.test(value) ? `#${value}` : fallback);
+
+function passagesOf(e: { state: string; attributes: Record<string, unknown> }): Passage[] {
+  const raw = Array.isArray(e.attributes.next_passages) ? (e.attributes.next_passages as Record<string, unknown>[]) : [];
+  const list = raw.length ? raw : [e.attributes];
+  const out: Passage[] = [];
+  for (const p of list) {
+    const real = Date.parse(String(p.due_at_realtime ?? p.due_at_schedule ?? e.state));
+    const plan = Date.parse(String(p.due_at_schedule ?? p.due_at_realtime ?? e.state));
+    if (!Number.isFinite(real)) continue;
+    out.push({
+      line: String(p.line_number_public ?? ""),
+      to: String(p.final_destination ?? ""),
+      at: new Date(real),
+      late: Number.isFinite(plan) ? Math.round((real - plan) / 60_000) : 0,
+      live: p.is_realtime === true,
+      cancelled: p.cancelled === true,
+      back: hex(p.line_number_colourBackHex, "#ffd24d"),
+      front: hex(p.line_number_colourFrontHex, "#1d1d1d"),
+    });
+  }
+  return out.filter((p) => p.at.getTime() > Date.now() - 60_000).sort((x, y) => x.at.getTime() - y.at.getTime());
+}
+
 export function createTransitTab(ctx: Ctx): View {
   const { hub } = ctx;
   const cards = TRAINS.map((train) => {
@@ -651,7 +713,47 @@ export function createTransitTab(ctx: Ctx): View {
     );
     return { train, el, left, unit, at, dir, plat, status, bar };
   });
-  const el = grid("transit-grid", ...cards.map((c) => c.el));
+
+  // Every De Lijn stop sensor is picked up on its own, so a stop added in Home Assistant shows here too.
+  const stops = h("div", { class: "dl-list" });
+  const bus = h("div", { class: "tile panelcard delijn" }, h("div", { class: "pc-head" }, icon("bus"), h("span", { class: "t-name" }, "De Lijn")), stops);
+  bus.hidden = true;
+
+  const el = grid("transit-grid", ...cards.map((c) => c.el), bus);
+
+  function renderStops(): void {
+    const found = Object.values(hub.entities)
+      .filter(isDeLijn)
+      .map((e) => ({ e, next: passagesOf(e) }))
+      .sort((x, y) => (x.next[0]?.at.getTime() ?? Infinity) - (y.next[0]?.at.getTime() ?? Infinity));
+    bus.hidden = found.length === 0;
+    el.style.gridTemplateColumns = `${"minmax(0,1fr) ".repeat(cards.length)}minmax(0,${cards.length ? 1.7 : 1}fr)`.trim();
+    const now = Date.now();
+    stops.replaceChildren(
+      ...found.map(({ e, next }) => {
+        const first = next[0];
+        const mins = first ? Math.max(0, Math.round((first.at.getTime() - now) / 60_000)) : null;
+        const badge = h("span", { class: "dl-badge" }, first?.line ?? String(e.attributes.line_number_public ?? "?"));
+        if (first) {
+          badge.style.background = first.back;
+          badge.style.color = first.front;
+        }
+        const later = next.slice(1, 3).map((p) => hhmm(p.at));
+        return h(
+          "div",
+          { class: "dl-row", "data-state": first?.cancelled ? "bad" : first && first.late >= 2 ? "warn" : "" },
+          badge,
+          h("span", { class: "dl-main" }, h("span", { class: "dl-stop" }, String(e.attributes.stopname ?? e.attributes.friendly_name ?? e.entity_id)), h("span", { class: "dl-to" }, first ? `→ ${first.to}` : "No departures")),
+          h(
+            "span",
+            { class: "dl-when" },
+            h("span", { class: "dl-min" }, mins === null ? "–" : mins === 0 ? "Now" : String(mins), mins ? h("small", {}, "min") : null),
+            h("span", { class: "dl-later" }, first?.cancelled ? "Cancelled" : first && first.late >= 1 ? `+${first.late} · ${later.join("  ")}` : later.join("  ")),
+          ),
+        );
+      }),
+    );
+  }
 
   function update(): void {
     for (const c of cards) {
@@ -670,6 +772,7 @@ export function createTransitTab(ctx: Ctx): View {
       c.status.dataset.tone = cancelled ? "bad" : late > 0 ? "warn" : "good";
       c.bar.style.width = dep ? `${Math.max(4, Math.min(100, 100 - (dep.left / 60) * 100))}%` : "0";
     }
+    renderStops();
   }
   return { el, update };
 }
@@ -708,9 +811,11 @@ export function createAgendaTab(ctx: Ctx): View {
   let todoData: TodoItem[] = [];
   let todosLoaded = false;
 
+  // "Coming up" is today and tomorrow: from midnight this morning to midnight after tomorrow.
   const loadEvents = every(10 * 60_000, async () => {
-    const start = new Date();
-    const end = new Date(start.getTime() + 21 * 86_400_000);
+    const t = new Date();
+    const start = new Date(t.getFullYear(), t.getMonth(), t.getDate());
+    const end = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 2);
     const response = await hub.service("calendar", "get_events", { start_date_time: start.toISOString(), end_date_time: end.toISOString() }, { entity_id: CALENDARS });
     const found: AgendaEvent[] = [];
     for (const key of Object.keys(response)) {
@@ -736,27 +841,48 @@ export function createAgendaTab(ctx: Ctx): View {
 
   function renderEvents(): void {
     const now = new Date();
-    const upcoming = eventData.filter((ev) => ev.allDay || ev.when.getTime() > now.getTime() - 3_600_000).slice(0, 7);
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const upcoming = eventData
+      .filter((ev) => ev.when.getTime() < today + 2 * 86_400_000)
+      .filter((ev) => ev.allDay || ev.when.getTime() > now.getTime() - 3_600_000)
+      .slice(0, 7);
     eventsList.replaceChildren(
       ...(upcoming.length
-        ? upcoming.map((ev) =>
-            h("div", { class: "li" }, h("span", { class: "li-main" }, ev.title), h("span", { class: "li-meta" }, `${dayLabel(ev.when, now)}${ev.allDay ? "" : ` · ${hhmm(ev.when)}`}`)),
-          )
-        : [h("div", { class: "empty" }, eventsLoaded ? "Nothing in the next three weeks" : "Loading…")]),
+        ? upcoming.map((ev) => {
+            // An all-day event that started before today is still going: it counts as today.
+            const day = ev.when.getTime() < today ? now : ev.when;
+            return h("div", { class: "li" }, h("span", { class: "li-main" }, ev.title), h("span", { class: "li-meta" }, `${dayLabel(day, now)}${ev.allDay ? "" : ` · ${hhmm(ev.when)}`}`));
+          })
+        : [h("div", { class: "empty" }, eventsLoaded ? "Nothing today or tomorrow" : "Loading…")]),
     );
   }
 
+  /** Reminders that are due today, earliest first. Anything without a date, or due another day, stays out. */
+  function dueToday(): TodoItem[] {
+    const now = new Date();
+    const same = (d: Date) => d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    return todoData
+      .map((item) => ({ item, due: parseHaDate(item.due) }))
+      .filter((x): x is { item: TodoItem; due: { date: Date; allDay: boolean } } => x.due !== null && same(x.due.date))
+      .sort((p, q) => p.due.date.getTime() - q.due.date.getTime())
+      .map((x) => x.item);
+  }
+
   function renderTodos(): void {
-    todoCount.textContent = todosLoaded ? String(todoData.length) : "";
+    const today = dueToday();
+    todoCount.textContent = todosLoaded ? String(today.length) : "";
     todoList.replaceChildren(
-      ...(todoData.length
-        ? todoData.slice(0, 7).map((item) => {
+      ...(today.length
+        ? today.slice(0, 7).map((item) => {
             const row = h(
               "button",
               { class: "li check", type: "button", "aria-label": `Done: ${item.summary}` },
               h("span", { class: "tick" }, icon("check")),
               h("span", { class: "li-main" }, item.summary),
-              item.due ? h("span", { class: "li-meta" }, parseHaDate(item.due) ? dayLabel(parseHaDate(item.due)!.date) : "") : null,
+              h("span", { class: "li-meta" }, (() => {
+                const due = parseHaDate(item.due);
+                return due && !due.allDay ? hhmm(due.date) : "";
+              })()),
             );
             onPress(row, () => {
               row.classList.add("done");
@@ -766,7 +892,7 @@ export function createAgendaTab(ctx: Ctx): View {
             });
             return row;
           })
-        : [h("div", { class: "empty" }, todosLoaded ? "All done" : "Loading…")]),
+        : [h("div", { class: "empty" }, todosLoaded ? "Nothing for today" : "Loading…")]),
     );
   }
 
@@ -803,6 +929,7 @@ export function createAgendaTab(ctx: Ctx): View {
         loadTodos();
       }
       renderEvents(); // re-filters past events as time moves on
+      renderTodos(); // and moves on to the next day's reminders at midnight
     },
   };
 }

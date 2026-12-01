@@ -145,7 +145,7 @@ button:disabled {
   text-shadow: 0 1px 14px rgb(10 5 30 / 0.45);
 }
 .clock {
-  font-size: 5.9rem;
+  font-size: 5.3rem;
   font-weight: 300;
   line-height: 0.95;
   letter-spacing: -0.03em;
@@ -1464,5 +1464,286 @@ button.tile:active,
   * {
     transition: none !important;
     animation: none !important;
+  }
+}
+
+
+/* ---- greeting ------------------------------------------------------------------ */
+
+.greeting {
+  flex: none;
+  margin: 0 0 0.05rem 0.05rem;
+  font-size: 1.15rem;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- De Lijn ------------------------------------------------------------------- */
+
+.delijn {
+  min-height: 0;
+}
+.dl-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  touch-action: pan-y;
+  scrollbar-width: none;
+}
+.dl-list::-webkit-scrollbar {
+  display: none;
+}
+.dl-row {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid rgb(255 255 255 / 0.12);
+}
+.dl-row:last-child {
+  border-bottom: 0;
+}
+.dl-badge {
+  flex: none;
+  min-width: 2.7rem;
+  padding: 0.3rem 0.45rem;
+  border-radius: 0.65rem;
+  text-align: center;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.1;
+}
+.dl-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dl-stop {
+  font-size: 0.95rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dl-to {
+  font-size: 0.78rem;
+  color: var(--fg2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dl-when {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.1rem;
+}
+.dl-min {
+  font-size: 1.6rem;
+  font-weight: 300;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.dl-min small {
+  margin-left: 0.2rem;
+  font-size: 0.72rem;
+  font-weight: 400;
+  color: var(--fg2);
+}
+.dl-later {
+  font-size: 0.72rem;
+  color: var(--fg2);
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+.dl-row[data-state="warn"] .dl-min {
+  color: var(--warn);
+}
+.dl-row[data-state="bad"] .dl-min,
+.dl-row[data-state="bad"] .dl-later {
+  color: var(--bad);
+}
+
+/* ---- screensaver --------------------------------------------------------------- */
+
+.screensaver {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+  cursor: none;
+  transition: opacity 0.9s ease;
+}
+.screensaver[data-on="1"] {
+  opacity: 1;
+  pointer-events: auto;
+  transition-duration: 1.4s;
+}
+.ss-body {
+  text-align: center;
+  color: rgb(255 255 255 / 0.84);
+  transform: translate(var(--ox, 0), var(--oy, 0));
+  transition: transform 4s ease-in-out, opacity 1s;
+}
+.screensaver[data-night="1"] .ss-body {
+  opacity: 0.62;
+}
+.ss-time {
+  font-size: 9.5rem;
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.ss-date {
+  margin-top: 0.2rem;
+  font-size: 1.3rem;
+  color: rgb(255 255 255 / 0.55);
+}
+.ss-facts {
+  display: flex;
+  justify-content: center;
+  gap: 1.8rem;
+  margin-top: 1.5rem;
+  font-size: 1.5rem;
+  font-weight: 300;
+}
+.ss-fact {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.ss-fact .ico {
+  width: 1.7rem;
+  height: 1.7rem;
+}
+.ss-dim {
+  font-size: 0.95rem;
+  font-weight: 400;
+  color: rgb(255 255 255 / 0.5);
+}
+
+/* ---- wandering figures ----------------------------------------------------------- */
+
+.critters {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  overflow: hidden;
+}
+.critter {
+  position: absolute;
+  left: 0;
+  top: 0;
+  will-change: transform;
+  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.3));
+}
+.critter svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.critter .wing,
+.critter .bob,
+.critter .waddle,
+.critter .spin,
+.critter .sway,
+.critter .leg {
+  transform-box: fill-box;
+}
+.critter .wing {
+  transform-origin: 50% 100%;
+  animation: flap 0.2s ease-in-out infinite alternate;
+}
+.c-butterfly .wing,
+.c-bat .wing {
+  transform-origin: 50% 50%;
+  animation: flap-x 0.28s ease-in-out infinite alternate;
+}
+.critter .bob {
+  animation: bob 0.45s ease-in-out infinite alternate;
+}
+.critter .waddle {
+  transform-origin: 50% 100%;
+  animation: waddle 0.5s ease-in-out infinite alternate;
+}
+.critter .spin {
+  transform-origin: 50% 50%;
+  animation: spin 1.8s linear infinite;
+}
+.critter .sway {
+  transform-origin: 50% 100%;
+  animation: sway 2.4s ease-in-out infinite alternate;
+}
+.critter .leg {
+  transform-origin: 50% 0;
+  animation: step 0.35s ease-in-out infinite alternate;
+}
+.c-fireworks {
+  filter: none;
+}
+@keyframes flap {
+  to {
+    transform: scaleY(-0.45);
+  }
+}
+@keyframes flap-x {
+  to {
+    transform: scaleX(0.3);
+  }
+}
+@keyframes bob {
+  to {
+    transform: translateY(-3px);
+  }
+}
+@keyframes waddle {
+  from {
+    transform: rotate(-5deg);
+  }
+  to {
+    transform: rotate(5deg);
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes sway {
+  from {
+    transform: rotate(-6deg);
+  }
+  to {
+    transform: rotate(6deg);
+  }
+}
+@keyframes step {
+  from {
+    transform: rotate(-8deg);
+  }
+  to {
+    transform: rotate(8deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .critter .wing,
+  .critter .bob,
+  .critter .waddle,
+  .critter .spin,
+  .critter .sway,
+  .critter .leg {
+    animation: none;
   }
 }

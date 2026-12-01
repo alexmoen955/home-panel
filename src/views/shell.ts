@@ -1,5 +1,5 @@
 import { applyBackground } from "../backgrounds";
-import { AIR, ALL_LIGHTS_OFF, OUTSIDE, ROOMS, TABS, isVisible, tabVisible, type Named, type TabId } from "../config";
+import { AIR, ALL_LIGHTS_OFF, ALSO_OFF, NAME, OUTSIDE, ROOMS, TABS, isVisible, tabVisible, type Named, type TabId } from "../config";
 import { isNight, nextMode, prefs } from "../prefs";
 import { h, onPress } from "../dom";
 import type { Hub } from "../ha";
@@ -19,19 +19,27 @@ import {
 
 const IDLE_BACK_TO_HOME_MS = 90_000;
 
+/** "Good morning, Alex": by the hour; the name comes from config.json. */
+export function greet(now: Date): string {
+  const hour = now.getHours();
+  const word = hour >= 5 && hour < 12 ? "Good morning" : hour >= 12 && hour < 18 ? "Good afternoon" : hour >= 18 && hour < 23 ? "Good evening" : "Good night";
+  return NAME ? `${word}, ${NAME}` : word;
+}
+
 /** The whole panel: left column (Home only), the active tab, and the tab bar. */
 export function createShell(hub: Hub, openSettings: () => void): View {
   let active: TabId = "home";
   let idleTimer = 0;
 
   // ---- left column: time, weather, rooms, air ----------------------------------
+  const greeting = h("div", { class: "greeting" });
   const clock = h("div", { class: "clock" });
   const date = h("div", { class: "date" });
   const weather = h("div", { class: "weather" });
   const rooms = h("div", { class: "rows" });
   const air = h("div", { class: "rows" });
   const status = h("div", { class: "status" });
-  const left = h("aside", { class: "left" }, clock, date, weather, rooms, air, status);
+  const left = h("aside", { class: "left" }, greeting, clock, date, weather, rooms, air, status);
 
   // Tap the big clock to cycle Auto / Day / Night; the date line says which one it is for a moment.
   let noteUntil = 0;
@@ -42,6 +50,17 @@ export function createShell(hub: Hub, openSettings: () => void): View {
     noteUntil = Date.now() + 2500;
     update();
     window.setTimeout(update, 2600);
+  });
+
+  // Tap the date three times in a row to see a wandering figure right now.
+  let dateTaps: number[] = [];
+  onPress(date, () => {
+    const now = Date.now();
+    dateTaps = [...dateTaps.filter((t) => now - t < 1500), now];
+    if (dateTaps.length >= 3) {
+      dateTaps = [];
+      window.dispatchEvent(new CustomEvent("panel:critter"));
+    }
   });
 
   // ---- brightness sheet ----------------------------------------------------------
@@ -169,9 +188,14 @@ export function createShell(hub: Hub, openSettings: () => void): View {
     return button;
   });
   const allOff = h("button", { class: "alloff", type: "button" }, icon("power"), "All lights off");
-  onPress(allOff, () => void hub.call("script", "turn_on", ALL_LIGHTS_OFF));
-  const gear = h("button", { class: "gear", type: "button", "aria-label": "Panel settings (hold)", title: "Hold for settings" }, icon("sliders"));
-  onPress(gear, () => {}, openSettings, 600);
+  allOff.hidden = !ALL_LIGHTS_OFF && ALSO_OFF.length === 0;
+  onPress(allOff, () => {
+    if (ALL_LIGHTS_OFF) void hub.call("script", "turn_on", ALL_LIGHTS_OFF);
+    // Lamps on smart plugs are not lights to the script: switch them off one by one.
+    for (const id of ALSO_OFF) void hub.call(id.split(".")[0], "turn_off", id);
+  });
+  const gear = h("button", { class: "gear", type: "button", "aria-label": "Panel settings" }, icon("sliders"));
+  onPress(gear, openSettings);
   const bar = h("nav", { class: "bar" }, barClock, h("div", { class: "tabs" }, ...tabButtons), allOff, gear);
 
   const el = h("div", { class: "app" }, h("div", { class: "wall" }), h("div", { class: "stage" }, left, page), pill, bar, backdrop);
@@ -211,6 +235,7 @@ export function createShell(hub: Hub, openSettings: () => void): View {
   function update(): void {
     const e = hub.entities;
     const now = new Date();
+    greeting.textContent = greet(now);
     clock.textContent = hhmm(now);
     barClock.textContent = hhmm(now);
     date.textContent = Date.now() < noteUntil ? noteText : now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });

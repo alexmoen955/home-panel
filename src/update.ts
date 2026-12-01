@@ -12,7 +12,9 @@ const FAILED = "panelFailed"; // a tag that did not start; the loader fell back 
 const SNOOZE = "panelSnooze"; // { tag, until }: "Later" was pressed for this release
 
 const FIRST_CHECK_MS = 20_000;
-const CHECK_EVERY_MS = 30 * 60_000;
+const CHECK_EVERY_MS = 10 * 60_000;
+/** Waking the panel (touch, movement) checks again when the last check is older than this. */
+const STALE_MS = 5 * 60_000;
 const SNOOZE_MS = 6 * 3_600_000;
 
 /** Where the loader fetches a release from. Keep in step with loader/index.html. */
@@ -103,6 +105,11 @@ class Updater {
     if (!enabled) return;
     window.setTimeout(() => void this.check(), FIRST_CHECK_MS);
     window.setInterval(() => void this.check(), CHECK_EVERY_MS);
+  }
+
+  /** Check now if the last check is a while ago (used when the screensaver ends). */
+  checkIfStale(): void {
+    if (this.state.enabled && Date.now() - this.state.checkedAt > STALE_MS) void this.check();
   }
 
   /** Asks GitHub for the newest release. Quiet unless something newer is found. */

@@ -1,6 +1,7 @@
 {
-  "_help": "Copy to config.json next to index.html and replace the entity IDs with your own. Delete any part you do not use. 'repo' is the GitHub owner/name that publishes releases (leave empty to turn update checks off).",
+  "_help": "Copy to config.json next to index.html and replace the entity IDs with your own. Delete any part you do not use. 'repo' is the GitHub owner/name that publishes releases (leave empty to turn update checks off). 'name' is greeted above the clock; 'alsoOff' lists plugs or lamps that the All lights off button switches off too; 'motion' lists motion or occupancy sensors that wake the screensaver.",
   "repo": "",
+  "name": "Sam",
   "lights": [
     {
       "entity": "light.living_room",
@@ -39,6 +40,12 @@
     "light.living_room"
   ],
   "allLightsOff": "script.all_lights_off",
+  "alsoOff": [
+    "switch.plug_a"
+  ],
+  "motion": [
+    "binary_sensor.hall_motion"
+  ],
   "outside": {
     "temp": "sensor.outside_temp",
     "weather": "weather.home"

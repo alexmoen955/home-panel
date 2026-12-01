@@ -2,7 +2,7 @@ import { PRESETS, applyBackground, swatchCss } from "../backgrounds";
 import { SECTIONS, isVisible } from "../config";
 import { h, onPress } from "../dom";
 import type { Hub } from "../ha";
-import { MODES, isNight, prefs, savePrefs, toggleHidden, type Background, type Mode } from "../prefs";
+import { MODES, SAVER_CHOICES, isNight, prefs, savePrefs, toggleHidden, type Background, type Mode } from "../prefs";
 import type { View } from "../ui";
 import { updater, VERSION } from "../update";
 
@@ -102,6 +102,21 @@ export function createSettings(hub: Hub, close: () => void): View {
       });
       rows.push(h("div", { class: "s-line" }, h("span", { class: "s-label" }, "Dimming"), dim));
     }
+
+    rows.push(
+      h(
+        "div",
+        { class: "s-line" },
+        h("span", { class: "s-label" }, "Screensaver"),
+        h("div", { class: "chips" }, ...SAVER_CHOICES.map(([minutes, label]) => chip(label, prefs.saver === minutes, () => change(() => (prefs.saver = minutes))))),
+      ),
+      h(
+        "div",
+        { class: "s-line" },
+        h("span", { class: "s-label" }, "Fun figures"),
+        h("div", { class: "chips" }, chip("On", prefs.fun, () => change(() => (prefs.fun = true))), chip("Off", !prefs.fun, () => change(() => (prefs.fun = false)))),
+      ),
+    );
 
     const note = h("p", { class: "s-hint" }, prefs.mode === "auto" ? "Auto switches at sunset and sunrise." : `Fixed on ${prefs.mode} mode.`);
     look.replaceChildren(...rows, note);

@@ -40,6 +40,13 @@ export let LIGHTS: Named[] = [];
 export let HOME_LIGHTS: string[] = [];
 /** A script that switches every light off (the "All lights off" button). */
 export let ALL_LIGHTS_OFF = "";
+/** Extra lamps or plugs the "All lights off" button switches off after the script (switches, lights). */
+export let ALSO_OFF: string[] = [];
+
+/** First name for the greeting above the clock ("Good morning, Alex"). Empty: no name. */
+export let NAME = "";
+/** Motion or occupancy sensors that wake the screensaver. Empty: touch only (plus Fully Kiosk's camera). */
+export let MOTION: string[] = [];
 
 // ---- left column (Home tab) --------------------------------------------------
 
@@ -113,6 +120,9 @@ export function loadConfig(input: unknown): void {
   LIGHTS = list(c.lights, (o) => named(o, str(o.entity)));
   HOME_LIGHTS = strings(c.homeLights);
   ALL_LIGHTS_OFF = str(c.allLightsOff);
+  ALSO_OFF = strings(c.alsoOff);
+  NAME = str(c.name).trim();
+  MOTION = strings(c.motion);
 
   const outside = obj(c.outside);
   OUTSIDE = { temp: str(outside.temp), weather: str(outside.weather) };

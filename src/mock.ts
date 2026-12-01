@@ -19,6 +19,37 @@ function inMinutes(minutes: number): number {
   return minutes;
 }
 
+/** A De Lijn stop sensor the way the integration reports it: the next departures sit in an attribute. */
+function stop(id: string, stopname: string, line: string, to: string, minutes: number, type: "BUS" | "TRAM", back: string, late = 0): HassEntity {
+  const at = (m: number) => new Date(Date.now() + m * 60_000).toISOString();
+  const passages = [minutes, minutes + 19, minutes + 41].map((m, i) => ({
+    cancelled: false,
+    direction: "HEEN",
+    due_at_realtime: at(m + (i === 0 ? late : 0)),
+    due_at_schedule: at(m),
+    due_in_min: m,
+    final_destination: to,
+    is_realtime: true,
+    line_number_public: line,
+    line_transport_type: type,
+    line_number_colourBackHex: back,
+    line_number_colourFrontHex: "FFFFFF",
+    passage: i,
+  }));
+  return ent(id, at(minutes + late), {
+    stopname,
+    line_number_public: line,
+    line_transport_type: type,
+    final_destination: to,
+    due_at_schedule: at(minutes),
+    due_at_realtime: at(minutes + late),
+    is_realtime: true,
+    next_passages: passages,
+    device_class: "timestamp",
+    friendly_name: stopname,
+  });
+}
+
 function build(day: boolean): HassEntities {
   const bins = (id: string, name: string, days: number) => {
     const when = new Date(Date.now() + days * 86_400_000);
@@ -105,6 +136,11 @@ function build(day: boolean): HassEntities {
       delay_minutes: 4,
       canceled: false,
     }),
+    stop("sensor.stop_town_hall", "Town Hall, Springfield", "T1", "North Depot", 4, "TRAM", "229922"),
+    stop("sensor.stop_harbour_road", "Harbour Road, Springfield", "12", "Central Station", 11, "BUS", "0a6fb5", 2),
+    stop("sensor.stop_park_lane", "Park Lane, Springfield", "5a", "Airport", 17, "BUS", "b5330a"),
+    stop("sensor.stop_station", "Station, Springfield", "T1", "South Park", 26, "TRAM", "229922"),
+    ent("binary_sensor.hall_motion", "off", { device_class: "occupancy" }),
     bins("sensor.bin_general", "General waste", 6),
     bins("sensor.bin_plastic", "Plastic & cans", 6),
     bins("sensor.bin_organic", "Organic", 13),
@@ -128,10 +164,11 @@ const isoDay = (offset: number, hour?: number): string => {
 
 export class MockHub extends Hub {
   private todos = [
-    { uid: "1", summary: "Order Christmas tree stand", status: "needs_action", due: isoDay(1) },
-    { uid: "2", summary: "Call the plumber", status: "needs_action", due: isoDay(3) },
-    { uid: "3", summary: "Buy a gift", status: "needs_action" },
+    { uid: "1", summary: "Order Christmas tree stand", status: "needs_action", due: isoDay(0, 20) },
+    { uid: "2", summary: "Call the plumber", status: "needs_action", due: isoDay(0) },
+    { uid: "3", summary: "Buy a gift", status: "needs_action", due: isoDay(1, 10) },
     { uid: "4", summary: "Replace vacuum filter", status: "needs_action" },
+    { uid: "5", summary: "Book the dentist", status: "needs_action", due: isoDay(3, 9) },
   ];
 
   constructor() {
@@ -150,7 +187,7 @@ export class MockHub extends Hub {
     if (!current) return;
     let state = current.state;
     const attributes = { ...current.attributes };
-    const switchy = domain === "light" || domain === "input_boolean" || domain === "switch";
+    const switchy = domain === "light" || domain === "input_boolean" || domain === "switch" || domain === "binary_sensor";
     if (switchy) {
       if (service === "toggle") state = state === "on" ? "off" : "on";
       if (service === "turn_off") state = "off";
@@ -200,7 +237,9 @@ export class MockHub extends Hub {
               id === "calendar.personal"
                 ? [
                     { start: isoDay(0), end: isoDay(1), summary: "Recycling drop-off" },
-                    { start: isoDay(2, 19), end: isoDay(2, 21), summary: "Dinner with Sam" },
+                    { start: isoDay(0, 19), end: isoDay(0, 21), summary: "Dinner with Sam" },
+                    { start: isoDay(1, 8), end: isoDay(1, 9), summary: "Dentist" },
+                    { start: isoDay(2, 19), end: isoDay(2, 21), summary: "Concert" },
                     { start: isoDay(6), end: isoDay(7), summary: "Christmas market" },
                   ]
                 : [{ start: isoDay(4, 9), end: isoDay(4, 10), summary: "Boiler service" }],

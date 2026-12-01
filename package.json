@@ -1,6 +1,6 @@
 {
   "name": "home-panel",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Landscape wall panel for Home Assistant",
   "scripts": {
     "dev": "vite --host",

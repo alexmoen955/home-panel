@@ -16,7 +16,7 @@ Eight tabs along the bottom, plus an "All lights off" button that is always ther
 | Switches | Scheduler schedules (every `switch.schedule_*`), a heater timer, window advice, plugs |
 | Appliances | Vacuum, washer, TV, Spotify, fridge, bathroom humidity |
 | Energy | Live power with a 24 h line, water used today with hourly bars, electricity today, monthly peak (Belgian capacity tariff), quarter-hour average, water in the last hour |
-| Transit | Two NMBS train sensors: minutes to go, departure time, platform, delay |
+| Transit | NMBS train sensors (minutes to go, departure time, platform, delay) and every De Lijn stop that Home Assistant knows |
 | Agenda | Bin collections, calendar for the next three weeks, reminders (tap one to tick it off) |
 
 After 90 s on any other tab the panel returns to Home. The whole screen shifts a few pixels
@@ -75,10 +75,12 @@ Nothing is written to Home Assistant. The release files come from jsDelivr
 ### Publish a new version
 
 1. Merge your changes into `main`.
-2. On GitHub: Releases, Draft a new release, create a tag like `v1.1.0` (always `v` and three
-   numbers), write a few lines of notes (they appear on the panel), Publish.
+2. Either push a tag (`git tag v1.1.0 && git push origin v1.1.0`, always `v` and three
+   numbers) or on GitHub use Releases, Draft a new release, create the tag there and Publish.
+   Notes appear on the panel: with a pushed tag they come from `release-notes/v1.1.0.md`.
 3. The **Publish release build** action builds the panel, stores the files under the tag
-   `dist-v1.1.0`, and attaches `home-panel-install.zip` to the release. It takes about a minute.
+   `dist-v1.1.0`, creates the release when you pushed a tag, and attaches
+   `home-panel-install.zip` to it. It takes about a minute.
 4. Panels see the release at their next check, or when you press "Check for updates".
 
 If you tap Update before the action finishes, the panel says it could not download the
@@ -101,14 +103,16 @@ empty. Entity IDs are checked only when the panel runs, so a typo shows as "unav
 | --- | --- |
 | `repo` | GitHub `owner/name` that publishes releases. Empty turns update checks off |
 | `lights`, `homeLights`, `allLightsOff` | Lights tab, light tiles on Home, the All lights off script |
+| `alsoOff` | Extra switches or lights that All lights off turns off too (lamps and the like that are not in a light group) |
+| `name`, `motion` | The name in the greeting above the clock, and motion sensors that wake the screensaver |
 | `outside`, `rooms`, `air` | Left column of the Home tab |
 | `climates`, `trends` | Climate tab (thermostats and 24 h lines) |
 | `power`, `energy`, `water` | Energy tab and the power and water tiles on Home |
 | `radar` | A camera entity with the rain radar image |
-| `schedulePrefix`, `heaterTimer`, `windows`, `plugs` | Switches tab |
+| `schedulePrefix`, `heaterTimer`, `windows`, `plugs` | Switches tab. Leave `heaterTimer` or `windows` out and that block disappears |
 | `vacuum`, `washer`, `tv`, `spotify`, `fridge`, `bathroom` | Appliances tab |
-| `trains` | Transit tab and the Home tile (NMBS sensors with `departure_minutes`, `delay_minutes`, `platform_departing`, `direction`) |
-| `bins`, `calendars`, `reminders` | Agenda tab (`calendar.get_events` and `todo.get_items` actions) |
+| `trains` | Transit tab and the Home tile (NMBS sensors with `departure_minutes`, `delay_minutes`, `platform_departing`, `direction`). De Lijn sensors are found by themselves from their attributes |
+| `bins`, `calendars`, `reminders` | Agenda tab (`calendar.get_events` and `todo.get_items` actions): Coming up shows today and tomorrow, Reminders only what is due today |
 
 The water meter is a litre counter that only goes up, so "today" and the hourly bars are
 worked out from Home Assistant's long-term statistics (5-minute slots). If those are missing,
@@ -116,12 +120,18 @@ the panel falls back to the recorder history, then to the raw running total.
 
 ## Settings
 
-Hold the sliders icon (bottom right) for 0.6 s, or open `.../index.html#/settings`.
+Tap the sliders icon (bottom right), or open `.../index.html#/settings`.
 
 - **Mode:** Auto (follows `sun.sun`), Day or Night. Tap the big clock on Home to cycle it.
 - **Background:** one wallpaper for day and one for night: Aurora, Ocean, Sunset, Forest,
   Graphite, Black (pixels off on AMOLED) or Custom (hue slider, optional solid colour).
   Night has a Dimming slider.
+- **Screensaver:** Never, 2, 5 or 15 minutes without a touch. The screen goes to a dim clock with
+  the key facts and wakes smoothly on a touch or movement. Movement comes from the `motion`
+  sensors in `config.json`, or from Fully Kiosk's camera motion detection (turn on Motion
+  Detection and the JavaScript Interface in Fully's settings; the latter needs Fully Plus).
+- **Fun figures:** small figures that wander across the screen now and then, depending on the
+  time of day and the season. Triple-tap the date to preview one.
 - **What to show:** a switch for the three left-column blocks and every tab except Home.
 - **Updates:** installed version and the Check for updates button.
 

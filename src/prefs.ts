@@ -16,6 +16,8 @@ export interface Prefs {
   day: Background;
   night: Background;
   dim: number; // how far night mode darkens the wallpaper, 0-90 (%)
+  saver: number; // minutes without touch or movement before the screensaver; 0 = never
+  fun: boolean; // little figures that wander across the screen now and then
 }
 
 const KEY = "panelPrefs";
@@ -26,7 +28,17 @@ const DEFAULTS: Prefs = {
   day: { preset: "aurora", hue: 265, solid: false },
   night: { preset: "aurora", hue: 265, solid: false },
   dim: 60,
+  saver: 5,
+  fun: true,
 };
+
+/** Choices on the settings page: minutes (0 = never) and their labels. */
+export const SAVER_CHOICES: [number, string][] = [
+  [0, "Never"],
+  [2, "2 min"],
+  [5, "5 min"],
+  [15, "15 min"],
+];
 
 function load(): Prefs {
   try {

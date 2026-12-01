@@ -1,19 +1,36 @@
-# Publishing a GitHub release (tag like v1.2.3) builds the panel and stores the build under a
-# tag named dist-v1.2.3. Panels fetch that build through jsDelivr when you tap "Update".
+# Releasing a version (tag like v1.2.3) builds the panel and stores the build under a tag named
+# dist-v1.2.3. Panels fetch that build through jsDelivr when you tap "Update".
+#
+# Two ways to start it:
+#   - push a tag:               git tag v1.2.3 && git push origin v1.2.3
+#     (the release is created here, with the notes from release-notes/v1.2.3.md when present)
+#   - publish a release on GitHub, which creates the tag for you
 name: Publish release build
 
 on:
+  push:
+    tags: ["v*.*.*"]
   release:
     types: [published]
 
 permissions:
   contents: write
 
+# A release made in the GitHub web page also pushes its tag: both events share one run.
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || github.ref_name }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref_name }}
 
       - uses: actions/setup-node@v4
         with:
@@ -21,8 +38,6 @@ jobs:
           cache: npm
 
       - name: Check the tag
-        env:
-          TAG: ${{ github.event.release.tag_name }}
         run: |
           if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Release tags must look like v1.2.3 (got: $TAG)"
@@ -33,16 +48,20 @@ jobs:
 
       - name: Build
         env:
-          PANEL_VERSION: ${{ github.event.release.tag_name }}
+          PANEL_VERSION: ${{ env.TAG }}
         run: npm run bundle
 
       - name: Store the build as tag dist-<release>
         env:
-          TAG: ${{ github.event.release.tag_name }}
           REPO: ${{ github.repository }}
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          URL="https://x-access-token:${TOKEN}@github.com/${REPO}.git"
+          if git ls-remote --exit-code --tags "$URL" "refs/tags/dist-$TAG" >/dev/null 2>&1; then
+            echo "dist-$TAG already exists, leaving it as it is"
+            exit 0
+          fi
           cd dist
           rm -f index.html
           git init -q
@@ -51,11 +70,25 @@ jobs:
           git add -A
           git commit -q -m "Build $TAG"
           git tag "dist-$TAG"
-          git push -q "https://x-access-token:${TOKEN}@github.com/${REPO}.git" "dist-$TAG"
+          git push -q "$URL" "dist-$TAG"
+
+      - name: Create the release when the tag was pushed by hand
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists"
+            exit 0
+          fi
+          if [ -f "release-notes/$TAG.md" ]; then
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "release-notes/$TAG.md"
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          fi
 
       - name: Attach the first-install bundle to the release
         env:
-          TAG: ${{ github.event.release.tag_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           (cd install && zip -qr ../home-panel-install.zip .)

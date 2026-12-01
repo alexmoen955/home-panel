@@ -25,6 +25,7 @@ const PATHS: Record<string, string> = {
   pause: '<path d="M8.5 5.5v13M15.5 5.5v13"/>',
   next: '<path d="M6 5.5v13l9-6.5zM18.5 5.5v13"/>',
   prev: '<path d="M18 5.5v13l-9-6.5zM5.5 5.5v13"/>',
+  bus: '<rect x="4.5" y="3.5" width="15" height="14" rx="3"/><path d="M4.5 11h15M7.5 20.5v-3M16.5 20.5v-3M8.5 14.3h.01M15.5 14.3h.01"/>',
   train: '<rect x="5" y="3.5" width="14" height="13" rx="3"/><path d="M5 11h14M8.5 20.5l2-4M15.5 20.5l-2-4M9 13.8h.01M15 13.8h.01"/>',
   calendar: '<rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M8.5 3v4M15.5 3v4"/>',
   trash: '<path d="M5 7h14M9.5 7V4.5h5V7M7 7l.8 12.5h8.4L17 7M10 11v5M14 11v5"/>',

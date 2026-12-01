@@ -6,7 +6,10 @@ import example from "../config.example.json";
 import { loadConfig } from "./config";
 import { h } from "./dom";
 import { Hub, LiveHub } from "./ha";
+import { startCritters, KINDS, type Kind } from "./critters";
 import { MockHub } from "./mock";
+import { prefs } from "./prefs";
+import { createScreensaver } from "./screensaver";
 import { updater } from "./update";
 import { createShell } from "./views/shell";
 import type { View } from "./ui";
@@ -81,13 +84,43 @@ async function boot(): Promise<void> {
     window.setTimeout(() => {
       queued = false;
       view?.update();
+      saver.update(); // movement can wake the screensaver at once
     }, 150);
   };
+  // The screensaver and the wandering figures live above whichever page is showing.
+  const settingsOpen = () => location.hash === "#/settings";
+  const sheetOpen = () => document.querySelector(".backdrop:not([hidden])") !== null;
+  const saver = createScreensaver(hub, {
+    busy: () => settingsOpen() || sheetOpen(),
+    onWake: () => {
+      updater.checkIfStale();
+      view?.update();
+    },
+  });
+  document.body.append(saver.el);
+  const critters = startCritters({
+    host: document.body,
+    allowed: () => prefs.fun && !saver.active && !settingsOpen() && !sheetOpen(),
+    night: () => document.querySelector(".app")?.getAttribute("data-night") === "1",
+  });
+  window.addEventListener("panel:critter", () => critters.play());
+  if (mock) {
+    const w = window as unknown as Record<string, unknown>;
+    w.__saver = saver; // for layout checks
+    w.__critters = critters;
+    const kind = params.get("critter") as Kind | null;
+    if (kind && KINDS.includes(kind)) window.setTimeout(() => critters.play(kind), 1200);
+    if (params.has("saver")) window.setTimeout(() => saver.show(), 600);
+  }
+
   hub.onChange(redraw);
   updater.subscribe(redraw);
   window.addEventListener("hashchange", route);
   route();
-  window.setInterval(() => view?.update(), 15_000); // keeps the clock moving
+  window.setInterval(() => {
+    view?.update();
+    saver.update();
+  }, 15_000); // keeps the clock moving
 
   if (hub instanceof LiveHub) void hub.start();
 
