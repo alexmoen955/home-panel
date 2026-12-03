@@ -17,4 +17,10 @@ interface Window {
     /** The app calls this once its first screen is drawn; the loader waits for it. */
     ok: () => void;
   };
+  /** Fully Kiosk Browser's JavaScript interface (Plus, and switched on in its settings). */
+  fully?: {
+    bind?: (event: string, code: string) => void;
+    getSensorValue?: (type: number) => number;
+  };
+  __panelMotion?: () => void;
 }

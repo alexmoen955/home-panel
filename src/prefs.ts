@@ -18,6 +18,7 @@ export interface Prefs {
   dim: number; // how far night mode darkens the wallpaper, 0-90 (%)
   saver: number; // minutes without touch or movement before the screensaver; 0 = never
   fun: boolean; // little figures that wander across the screen now and then
+  autoDim: number; // 0 = off, 1-3 = how dark the screen gets in a dark room (see AUTODIM_CHOICES)
 }
 
 const KEY = "panelPrefs";
@@ -30,6 +31,7 @@ const DEFAULTS: Prefs = {
   dim: 60,
   saver: 5,
   fun: true,
+  autoDim: 2,
 };
 
 /** Choices on the settings page: minutes (0 = never) and their labels. */
@@ -40,9 +42,19 @@ export const SAVER_CHOICES: [number, string][] = [
   [15, "15 min"],
 ];
 
+/** Automatic dimming: the label and how bright the screen stays in a dark room (1 = no dimming). */
+export const AUTODIM_CHOICES: [number, string, number][] = [
+  [0, "Off", 1],
+  [1, "Gentle", 0.6],
+  [2, "Normal", 0.35],
+  [3, "Strong", 0.18],
+];
+
 function load(): Prefs {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Prefs>;
+    // The Switches tab became Home Schedule.
+    if (Array.isArray(saved.hidden)) saved.hidden = saved.hidden.map((id) => (id === "switches" ? "schedule" : id));
     return {
       ...DEFAULTS,
       ...saved,

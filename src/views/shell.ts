@@ -13,7 +13,7 @@ import {
   createEnergyTab,
   createHomeTab,
   createLightsTab,
-  createSwitchesTab,
+  createScheduleTab,
   createTransitTab,
 } from "./tabs";
 
@@ -171,7 +171,7 @@ export function createShell(hub: Hub, openSettings: () => void): View {
     home: createHomeTab(ctx),
     lights: createLightsTab(ctx),
     climate: createClimateTab(ctx),
-    switches: createSwitchesTab(ctx),
+    schedule: createScheduleTab(ctx),
     appliances: createAppliancesTab(ctx),
     energy: createEnergyTab(ctx),
     transit: createTransitTab(ctx),

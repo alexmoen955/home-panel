@@ -1,23 +1,11 @@
 {
-  "_help": "Copy to config.json next to index.html and replace the entity IDs with your own. Delete any part you do not use. 'repo' is the GitHub owner/name that publishes releases (leave empty to turn update checks off). 'name' is greeted above the clock; 'alsoOff' lists plugs or lamps that the All lights off button switches off too; 'motion' lists motion or occupancy sensors that wake the screensaver.",
+  "_help": "Copy to config.json next to index.html and replace the entity IDs with your own. Delete any part you do not use. 'repo' is the GitHub owner/name that publishes releases (leave empty to turn update checks off). 'name' is greeted above the clock. The Lights tab finds every light and its room by itself; 'lights' only gives some of them a nicer name and 'roomOrder' puts rooms first. 'lightLinks' lists lamps that go off together with a light (tap Living room, the lamps go off too). 'alsoOff' lists plugs or lamps that the All lights off button switches off too. 'motion' lists motion or occupancy sensors that wake the screensaver. 'lux' is a light sensor (lux) near the panel for the automatic dimming; without it the panel asks the phone's own sensor through Fully Kiosk.",
   "repo": "",
   "name": "Sam",
   "lights": [
     {
       "entity": "light.living_room",
       "name": "Living room"
-    },
-    {
-      "entity": "light.hallway",
-      "name": "Hallway"
-    },
-    {
-      "entity": "light.bedroom",
-      "name": "Bedroom"
-    },
-    {
-      "entity": "light.kitchen",
-      "name": "Kitchen"
     },
     {
       "entity": "light.floor_lamp",
@@ -30,15 +18,16 @@
     {
       "entity": "light.window",
       "name": "Window"
-    },
-    {
-      "entity": "light.decoration",
-      "name": "Decoration"
     }
   ],
   "homeLights": [
     "light.living_room"
   ],
+  "lightLinks": {
+    "light.living_room": [
+      "switch.plug_a"
+    ]
+  },
   "allLightsOff": "script.all_lights_off",
   "alsoOff": [
     "switch.plug_a"
@@ -46,6 +35,7 @@
   "motion": [
     "binary_sensor.hall_motion"
   ],
+  "lux": "sensor.living_illuminance",
   "outside": {
     "temp": "sensor.outside_temp",
     "weather": "weather.home"
@@ -110,30 +100,6 @@
     "avg": "sensor.grid_average_demand"
   },
   "schedulePrefix": "switch.schedule_",
-  "heaterTimer": {
-    "entity": "switch.bedroom_heater_timer",
-    "name": "Bedroom heater timer"
-  },
-  "windows": [
-    {
-      "entity": "sensor.window_advice_living",
-      "name": "Living windows"
-    },
-    {
-      "entity": "sensor.window_advice_bedroom",
-      "name": "Bedroom windows"
-    }
-  ],
-  "plugs": [
-    {
-      "entity": "switch.plug_a",
-      "name": "Plug A"
-    },
-    {
-      "entity": "switch.plug_b",
-      "name": "Plug B"
-    }
-  ],
   "vacuum": {
     "entity": "vacuum.robot",
     "name": "Robot vacuum"

@@ -10,13 +10,13 @@ Eight tabs along the bottom, plus an "All lights off" button that is always ther
 
 | Tab | What it shows |
 | --- | --- |
-| Home | Clock, outside weather, room temperatures and air quality on the left. Thermostats, rain radar, next trains, power use with a 24 h line, water used today, next bin collection, a favourite light |
-| Lights | Every light. Tap toggles, hold for brightness. Tiles glow in the colour the lamp is showing |
+| Home | Clock, outside weather, room temperatures and air quality on the left. Thermostats, rain radar, next trains and buses, power use with a 24 h line, water used today, next bin collection, a favourite light |
+| Lights | Every light in the house, grouped by room (the rooms from Home Assistant). Tap toggles, hold for brightness, the power button in a room header switches the whole room. Tiles glow in the colour the lamp is showing |
 | Climate | Thermostats with mode buttons, and 24 h temperature lines |
-| Switches | Scheduler schedules (every `switch.schedule_*`), a heater timer, window advice, plugs |
+| Home Schedule | Every Scheduler schedule (`switch.schedule_*`) with its days and next run. Tap to pause or resume |
 | Appliances | Vacuum, washer, TV, Spotify, fridge, bathroom humidity |
 | Energy | Live power with a 24 h line, water used today with hourly bars, electricity today, monthly peak (Belgian capacity tariff), quarter-hour average, water in the last hour |
-| Transit | NMBS train sensors (minutes to go, departure time, platform, delay) and every De Lijn stop that Home Assistant knows |
+| Transit | NMBS train sensors (minutes to go, departure time, platform, delay) and every De Lijn stop that Home Assistant knows. The Home tile shows the trains first and fills the free rows with the next buses |
 | Agenda | Bin collections, calendar for the next three weeks, reminders (tap one to tick it off) |
 
 After 90 s on any other tab the panel returns to Home. The whole screen shifts a few pixels
@@ -102,14 +102,17 @@ empty. Entity IDs are checked only when the panel runs, so a typo shows as "unav
 | Key | Used for |
 | --- | --- |
 | `repo` | GitHub `owner/name` that publishes releases. Empty turns update checks off |
-| `lights`, `homeLights`, `allLightsOff` | Lights tab, light tiles on Home, the All lights off script |
+| `lights`, `roomOrder` | Lights tab. Lights and rooms are found by themselves (light groups are skipped, their lamps are listed instead); `lights` only gives some of them a nicer name, `roomOrder` lists the rooms that should come first |
+| `homeLights`, `allLightsOff` | Light tiles on Home, the All lights off script |
+| `lightLinks` | Lamps that go off together with a light: `{ "light.living_room": ["switch.plug_a"] }`. Tapping that tile switches them off too (and shows "Lamps on" when only the lamps are on) |
 | `alsoOff` | Extra switches or lights that All lights off turns off too (lamps and the like that are not in a light group) |
 | `name`, `motion` | The name in the greeting above the clock, and motion sensors that wake the screensaver |
+| `lux` | An illuminance sensor (lux) in the room, for automatic dimming. Optional: without it the panel asks the phone's own light sensor through Fully Kiosk |
 | `outside`, `rooms`, `air` | Left column of the Home tab |
 | `climates`, `trends` | Climate tab (thermostats and 24 h lines) |
 | `power`, `energy`, `water` | Energy tab and the power and water tiles on Home |
 | `radar` | A camera entity with the rain radar image |
-| `schedulePrefix`, `heaterTimer`, `windows`, `plugs` | Switches tab. Leave `heaterTimer` or `windows` out and that block disappears |
+| `schedulePrefix` | Home Schedule tab: which switches count as schedules (default `switch.schedule_`) |
 | `vacuum`, `washer`, `tv`, `spotify`, `fridge`, `bathroom` | Appliances tab |
 | `trains` | Transit tab and the Home tile (NMBS sensors with `departure_minutes`, `delay_minutes`, `platform_departing`, `direction`). De Lijn sensors are found by themselves from their attributes |
 | `bins`, `calendars`, `reminders` | Agenda tab (`calendar.get_events` and `todo.get_items` actions): Coming up shows today and tomorrow, Reminders only what is due today |
@@ -127,9 +130,13 @@ Tap the sliders icon (bottom right), or open `.../index.html#/settings`.
   Graphite, Black (pixels off on AMOLED) or Custom (hue slider, optional solid colour).
   Night has a Dimming slider.
 - **Screensaver:** Never, 2, 5 or 15 minutes without a touch. The screen goes to a dim clock with
-  the key facts and wakes smoothly on a touch or movement. Movement comes from the `motion`
+  the key facts and wakes within a fraction of a second on a touch or movement. Movement comes from the `motion`
   sensors in `config.json`, or from Fully Kiosk's camera motion detection (turn on Motion
   Detection and the JavaScript Interface in Fully's settings; the latter needs Fully Plus).
+- **Auto dim:** Off, Gentle, Normal or Strong. A black layer follows the room light, so an
+  OLED screen is easy on the eyes at night and full bright in the day. The reading comes from
+  the `lux` sensor, or else from the phone's light sensor (Fully Kiosk with the JavaScript
+  Interface on). Settings shows what it currently reads and which source it uses.
 - **Fun figures:** small figures that wander across the screen now and then, depending on the
   time of day and the season. Triple-tap the date to preview one.
 - **What to show:** a switch for the three left-column blocks and every tab except Home.

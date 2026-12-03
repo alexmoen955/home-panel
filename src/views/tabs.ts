@@ -6,10 +6,9 @@ import {
   CLIMATES,
   ENERGY,
   FRIDGE,
-  HEATER_TIMER,
   HOME_LIGHTS,
   LIGHTS,
-  PLUGS,
+  ROOM_ORDER,
   POWER,
   RADAR,
   REMINDERS,
@@ -21,10 +20,9 @@ import {
   VACUUM,
   WASHER,
   WATER,
-  WINDOWS,
 } from "../config";
 import { h, onPress } from "../dom";
-import { hassAsset } from "../ha";
+import { hassAsset, type RoomMap } from "../ha";
 import { icon } from "../icons";
 import {
   barChart,
@@ -45,35 +43,12 @@ import {
   type Ctx,
   type View,
 } from "../ui";
-import { createLightTile } from "./lightTile";
+import { createLightChip, createLightTile } from "./lightTile";
 import { createThermostat } from "./thermostat";
 
 const grid = (cls: string, ...children: Node[]) => h("div", { class: `grid ${cls}` }, ...children);
 
 // ---- shared pieces -----------------------------------------------------------
-
-/** Plain on/off tile for a switch or similar entity. */
-function toggleTile(ctx: Ctx, entity: string, name: string, iconName: string) {
-  const { el, sub } = simpleTile(icon(iconName), name);
-  // simpleTile builds a div; swap for a button so it is focusable
-  const button = h("button", { class: "tile", type: "button", "aria-label": name }, ...Array.from(el.childNodes));
-  const domain = entity.split(".")[0];
-  onPress(button, () => void ctx.hub.call(domain, "toggle", entity));
-  function update(): void {
-    const e = ctx.hub.entities[entity];
-    if (!e) {
-      button.dataset.state = "missing";
-      sub.textContent = "Not found";
-    } else if (e.state === "unavailable") {
-      button.dataset.state = "unavailable";
-      sub.textContent = "Unavailable";
-    } else {
-      button.dataset.state = e.state === "on" ? "on" : "off";
-      sub.textContent = e.state === "on" ? "On" : "Off";
-    }
-  }
-  return { el: button, update };
-}
 
 /** Round the departure of an iRail sensor to a clock time that stays put between polls. */
 function departure(entity?: { attributes: Record<string, unknown>; last_updated: string }) {
@@ -144,26 +119,57 @@ export function createHomeTab(ctx: Ctx): View {
   }
   window.addEventListener("resize", frameRadar);
 
-  // next trains
+  // next trains and buses: one small row each, trains first
   const trainRows = TRAINS.map((train) => {
     const when = h("span", { class: "tr-time" });
     const late = h("span", { class: "tr-late" });
     const row = h(
       "div",
       { class: "tr-row" },
+      h("span", { class: "tr-mark" }, icon("train")),
       h("span", { class: "tr-route" }, `${short(train.from)} → ${short(train.to)}`),
       when,
       late,
     );
     return { train, row, when, late };
   });
-  const trains = h(
-    "button",
-    { class: "tile trains", type: "button", "aria-label": "Transit" },
-    h("span", { class: "t-ico" }, icon("train")),
-    h("div", { class: "tr-list" }, ...trainRows.map((r) => r.row)),
-  );
+  const busRows = h("div", { class: "tr-buses" });
+  const trains = h("button", { class: "tile trains", type: "button", "aria-label": "Transit" }, h("div", { class: "tr-list" }, ...trainRows.map((r) => r.row), busRows));
   onPress(trains, () => ctx.goTo("transit"));
+  // As many bus rows as fit under the trains: four rows in all.
+  const busSlots = Math.max(0, 4 - TRAINS.length);
+  let busKey = "";
+
+  function renderBuses(): void {
+    const now = Date.now();
+    const next = Object.values(hub.entities)
+      .filter(isDeLijn)
+      .map((e) => passagesOf(e)[0])
+      .filter((p): p is Passage => p !== undefined && !p.cancelled)
+      .sort((x, y) => x.at.getTime() - y.at.getTime())
+      .slice(0, busSlots);
+    const rows = next.map((p) => ({ p, mins: Math.max(0, Math.round((p.at.getTime() - now) / 60_000)) }));
+    const key = rows.map(({ p, mins }) => `${p.line}|${p.to}|${mins}|${p.late}`).join(";");
+    if (key !== busKey) {
+      busKey = key;
+      busRows.replaceChildren(
+        ...rows.map(({ p, mins }) => {
+          const badge = h("span", { class: "tr-line" }, p.line);
+          badge.style.background = p.back;
+          badge.style.color = p.front;
+          return h(
+            "div",
+            { class: "tr-row bus" },
+            badge,
+            h("span", { class: "tr-route" }, p.to),
+            h("span", { class: "tr-time" }, mins === 0 ? "Now" : String(mins), mins > 0 ? h("small", {}, "min") : null),
+            h("span", { class: "tr-late" }, p.late > 0 ? `+${p.late}` : ""),
+          );
+        }),
+      );
+    }
+    trains.hidden = TRAINS.length === 0 && rows.length === 0;
+  }
 
   // power and water: both open the Energy tab
   const powerTrend = createTrend(hub, POWER);
@@ -208,11 +214,10 @@ export function createHomeTab(ctx: Ctx): View {
   );
   onPress(bins, () => ctx.goTo("agenda"));
 
-  const lights = HOME_LIGHTS.map((id) => createLightTile(ctx, LIGHTS.find((l) => l.entity === id) ?? { entity: id, name: id }));
+  const lights = HOME_LIGHTS.map((id) => createLightTile(ctx, LIGHTS.find((l) => l.entity === id) ?? { entity: id, name: "" }));
 
   // A tile whose entities are not in config.json is left out instead of showing empty.
   radar.hidden = !RADAR;
-  trains.hidden = TRAINS.length === 0;
   power.hidden = !POWER;
   water.hidden = !WATER.total;
   bins.hidden = BINS.length === 0;
@@ -234,6 +239,7 @@ export function createHomeTab(ctx: Ctx): View {
       img.src = hassAsset(picture) + (picture.includes("?") ? "&" : "?") + `t=${Math.floor(Date.now() / 180_000)}`;
     }
 
+    renderBuses();
     for (const r of trainRows) {
       const e = hub.entities[r.train.entity];
       const dep = departure(e);
@@ -273,10 +279,93 @@ export function createHomeTab(ctx: Ctx): View {
 
 // ---- Lights ------------------------------------------------------------------
 
+const OTHER_LIGHTS = "Other lights";
+
+/** A light group (a Home Assistant group or a Hue room) lists its member lights in its attributes. */
+const isLightGroup = (e: { attributes: Record<string, unknown> }): boolean => Array.isArray(e.attributes.entity_id);
+
+/** Every light in the house, a block per room. Lights, rooms and names all come from Home Assistant. */
 export function createLightsTab(ctx: Ctx): View {
-  const tiles = LIGHTS.map((cfg) => createLightTile(ctx, cfg));
-  const el = grid("lights-grid", ...tiles.map((t) => t.el));
-  return { el, update: () => tiles.forEach((t) => t.update()) };
+  const { hub } = ctx;
+  const names = new Map(LIGHTS.map((l) => [l.entity, l.name]));
+  const cols = h("div", { class: "rooms-cols" });
+  const el = h("div", { class: "rooms" }, cols);
+  const orderIndex = (room: string): number => {
+    const i = ROOM_ORDER.findIndex((r) => r.toLowerCase() === room.toLowerCase());
+    return i < 0 ? ROOM_ORDER.length : i;
+  };
+
+  let rooms: RoomMap | null | undefined; // undefined: not asked yet; null: Home Assistant would not say
+  let key = "";
+  let blocks: { update: () => void }[] = [];
+
+  const nameOf = (id: string): string => names.get(id) ?? String(hub.entities[id]?.attributes.friendly_name ?? id).trim();
+  /** "Bedroom Spot" in the Bedroom reads better as "Spot". */
+  const shownIn = (id: string, room: string): string => {
+    const name = nameOf(id);
+    const rest = name.slice(room.length).trim();
+    return name.toLowerCase().startsWith(room.toLowerCase() + " ") && rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : name;
+  };
+
+  function room(name: string, ids: string[]) {
+    ids.sort((a, b) => shownIn(a, name).localeCompare(shownIn(b, name)));
+    const chips = ids.map((id) => createLightChip(ctx, { entity: id, name: nameOf(id) }, shownIn(id, name)));
+    const count = h("span", { class: "rm-count" });
+    const power = h("button", { class: "rm-power", type: "button", "aria-label": `${name}: all lights` }, icon("power"));
+    onPress(power, () => {
+      const anyOn = ids.some((id) => hub.entities[id]?.state === "on");
+      void hub.callMany("light", anyOn ? "turn_off" : "turn_on", ids);
+    });
+    const block = h("section", { class: "room" }, h("header", { class: "rm-head" }, h("span", { class: "rm-name" }, name), count, power), h("div", { class: "rm-lights" }, ...chips.map((c) => c.el)));
+    return {
+      el: block,
+      update: () => {
+        const on = ids.filter((id) => hub.entities[id]?.state === "on").length;
+        block.dataset.state = on > 0 ? "on" : "off";
+        count.textContent = on === 0 ? "All off" : on === ids.length ? "All on" : `${on} of ${ids.length} on`;
+        chips.forEach((c) => c.update());
+      },
+    };
+  }
+
+  /** Lay the rooms out again when a light or a room appears or goes; otherwise only repaint. */
+  function layout(): void {
+    const byRoom = new Map<string, string[]>();
+    for (const e of Object.values(hub.entities)) {
+      if (!e.entity_id.startsWith("light.") || isLightGroup(e) || rooms?.hidden.has(e.entity_id)) continue;
+      const name = rooms === undefined || rooms === null ? "Lights" : (rooms.areaOf[e.entity_id] ?? OTHER_LIGHTS);
+      byRoom.set(name, [...(byRoom.get(name) ?? []), e.entity_id]);
+    }
+    const sorted = [...byRoom].sort(([a, x], [b, y]) => {
+      if ((a === OTHER_LIGHTS) !== (b === OTHER_LIGHTS)) return a === OTHER_LIGHTS ? 1 : -1;
+      return orderIndex(a) - orderIndex(b) || y.length - x.length || a.localeCompare(b);
+    });
+    const next = JSON.stringify(sorted.map(([name, ids]) => [name, [...ids].sort()]));
+    if (next === key) return;
+    key = next;
+    const made = sorted.map(([name, ids]) => room(name, ids));
+    blocks = made;
+    cols.replaceChildren(
+      ...(made.length || Object.keys(hub.entities).length === 0
+        ? made.map((b) => b.el)
+        : [h("div", { class: "tile rooms-empty" }, icon("bulb"), h("span", { class: "t-name" }, "No lights found"))]),
+    );
+  }
+
+  return {
+    el,
+    update: () => {
+      void hub.rooms().then((map) => {
+        if (map !== rooms) {
+          rooms = map;
+          layout();
+          blocks.forEach((b) => b.update());
+        }
+      });
+      layout();
+      blocks.forEach((b) => b.update());
+    },
+  };
 }
 
 // ---- Climate -----------------------------------------------------------------
@@ -306,7 +395,7 @@ export function createClimateTab(ctx: Ctx): View {
   return { el, update };
 }
 
-// ---- Switches ----------------------------------------------------------------
+// ---- Home Schedule -------------------------------------------------------------
 
 const WEEK: [string, string][] = [
   ["mon", "M"],
@@ -318,15 +407,14 @@ const WEEK: [string, string][] = [
   ["sun", "S"],
 ];
 
-export function createSwitchesTab(ctx: Ctx): View {
+/** Every schedule of the house (Scheduler card), soonest first. A new one appears by itself. */
+export function createScheduleTab(ctx: Ctx): View {
   const { hub } = ctx;
-  const el = grid("switches-grid");
-
-  // Schedules are found by id prefix, so a new Scheduler entry appears without a rebuild.
+  const el = h("div", { class: "sched-grid" });
   const cards = new Map<string, { el: HTMLElement; update: () => void }>();
-  const fixed: { el: HTMLElement; update: () => void }[] = [];
+  let order: string | null = null; // null: nothing drawn yet, so an empty list still gets its message
 
-  function scheduleCard(entity: string, fallback: string, fixedName = false) {
+  function scheduleCard(entity: string, fallback: string) {
     const name = h("span", { class: "t-name" });
     const when = h("span", { class: "t-sub" });
     const days = h("div", { class: "days" }, ...WEEK.map(([key, letter]) => h("span", { class: "day", "data-day": key }, letter)));
@@ -353,7 +441,7 @@ export function createSwitchesTab(ctx: Ctx): View {
         const on = e.state === "on";
         button.dataset.state = e.state === "unavailable" ? "unavailable" : on ? "on" : "off";
         sw.setAttribute("aria-checked", String(on));
-        name.textContent = fixedName ? fallback : String(e.attributes.friendly_name ?? fallback).replace(/^Scheduler\s+/i, "");
+        name.textContent = String(e.attributes.friendly_name ?? fallback).replace(/^Scheduler\s+/i, "");
         const weekdays = (e.attributes.weekdays as string[] | undefined) ?? [];
         days.hidden = weekdays.length === 0;
         days.querySelectorAll<HTMLElement>(".day").forEach((d) => d.classList.toggle("on", weekdays.includes(d.dataset.day ?? "")));
@@ -371,45 +459,37 @@ export function createSwitchesTab(ctx: Ctx): View {
     };
   }
 
-  const heater = HEATER_TIMER.entity ? scheduleCard(HEATER_TIMER.entity, HEATER_TIMER.name, true) : null;
-  if (heater) fixed.push(heater);
-  const heaterEls = heater ? [heater.el] : [];
+  const empty = h(
+    "div",
+    { class: "tile sched-empty" },
+    h("span", { class: "t-ico" }, icon("clock")),
+    h("span", { class: "t-txt" }, h("span", { class: "t-name" }, "No schedules yet"), h("span", { class: "t-sub wrap" }, "Make one with the Scheduler card in Home Assistant and it shows up here.")),
+  );
 
-  const windows = WINDOWS.map((cfg) => {
-    const { el: tile, sub } = simpleTile(icon("window"), cfg.name);
-    return {
-      el: tile,
-      update: () => {
-        const e = hub.entities[cfg.entity];
-        const open = !!e && /open/i.test(e.state);
-        tile.dataset.state = !e ? "missing" : open ? "on" : "off";
-        sub.textContent = !e ? "Not found" : open ? "Open them" : "Keep closed";
-      },
-    };
-  });
-  const plugs = PLUGS.map((cfg) => toggleTile(ctx, cfg.entity, cfg.name, "plug"));
-  fixed.push(...windows, ...plugs);
+  const nextAt = (id: string): number => {
+    const e = hub.entities[id];
+    const next = e && e.state === "on" ? parseHaDate(e.attributes.next_trigger) : null;
+    return next ? next.date.getTime() : Infinity;
+  };
 
   function sync(): void {
     const ids = Object.keys(hub.entities)
       .filter((id) => id.startsWith(SCHEDULE_PREFIX))
-      .sort();
-    if (ids.length !== cards.size || ids.some((id) => !cards.has(id))) {
-      cards.clear();
-      for (const id of ids) cards.set(id, scheduleCard(id, id));
-      el.replaceChildren(...[...cards.values()].map((c) => c.el), ...heaterEls, ...windows.map((w) => w.el), ...plugs.map((p) => p.el));
-    }
+      .sort((a, b) => nextAt(a) - nextAt(b) || a.localeCompare(b));
+    const next = ids.join();
+    if (next === order) return;
+    order = next;
+    for (const id of ids) if (!cards.has(id)) cards.set(id, scheduleCard(id, id));
+    for (const id of [...cards.keys()]) if (!ids.includes(id)) cards.delete(id);
+    const loading = Object.keys(hub.entities).length === 0;
+    el.replaceChildren(...(ids.length || loading ? ids.map((id) => (cards.get(id) as { el: HTMLElement }).el) : [empty]));
   }
-
-  // First paint: the fixed tiles even before the live list is known.
-  el.replaceChildren(...heaterEls, ...windows.map((w) => w.el), ...plugs.map((p) => p.el));
 
   return {
     el,
     update: () => {
       sync();
       cards.forEach((c) => c.update());
-      fixed.forEach((f) => f.update());
     },
   };
 }

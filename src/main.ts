@@ -9,6 +9,7 @@ import { Hub, LiveHub } from "./ha";
 import { startCritters, KINDS, type Kind } from "./critters";
 import { MockHub } from "./mock";
 import { prefs } from "./prefs";
+import { createDimmer } from "./dimmer";
 import { createScreensaver } from "./screensaver";
 import { updater } from "./update";
 import { createShell } from "./views/shell";
@@ -65,9 +66,13 @@ async function boot(): Promise<void> {
   function route(): void {
     view =
       location.hash === "#/settings"
-        ? createSettings(hub, () => {
-            location.hash = "";
-          })
+        ? createSettings(
+            hub,
+            () => {
+              location.hash = "";
+            },
+            { saver, dimmer },
+          )
         : createShell(hub, () => {
             location.hash = "#/settings";
           });
@@ -98,6 +103,9 @@ async function boot(): Promise<void> {
     },
   });
   document.body.append(saver.el);
+  // The dimming layer goes last, above the screensaver and the sheets.
+  const dimmer = createDimmer(hub);
+  document.body.append(dimmer.el);
   const critters = startCritters({
     host: document.body,
     allowed: () => prefs.fun && !saver.active && !settingsOpen() && !sheetOpen(),
@@ -107,13 +115,21 @@ async function boot(): Promise<void> {
   if (mock) {
     const w = window as unknown as Record<string, unknown>;
     w.__saver = saver; // for layout checks
+    w.__dimmer = dimmer;
+    const lux = params.get("lux");
+    if (lux !== null) dimmer.fake(Number(lux));
     w.__critters = critters;
     const kind = params.get("critter") as Kind | null;
     if (kind && KINDS.includes(kind)) window.setTimeout(() => critters.play(kind), 1200);
     if (params.has("saver")) window.setTimeout(() => saver.show(), 600);
   }
 
-  hub.onChange(redraw);
+  // A motion sensor must wake the panel at once, not after the redraw delay.
+  hub.onChange(() => {
+    saver.check();
+    dimmer.update();
+    redraw();
+  });
   updater.subscribe(redraw);
   window.addEventListener("hashchange", route);
   route();

@@ -34,8 +34,18 @@ export interface Bin {
 /** GitHub "owner/name" that publishes the panel's releases. Empty: updates are off. */
 export let REPO = "";
 
-/** Light tiles for the Lights tab, in reading order (four columns, two rows). */
+/**
+ * Names for lights. The Lights tab finds every light by itself (and sorts them by room);
+ * an entry here only gives one of them a shorter or nicer name.
+ */
 export let LIGHTS: Named[] = [];
+/** Rooms of the Lights tab that go first, by their name in Home Assistant. The rest follow, biggest room first. */
+export let ROOM_ORDER: string[] = [];
+/**
+ * A light that switches other entities off with it: tap "Living room" and the lamps listed
+ * for it go off too (they count as on while any of them is on).
+ */
+export let LIGHT_LINKS: Record<string, string[]> = {};
 /** The lights that also sit on the Home tab. */
 export let HOME_LIGHTS: string[] = [];
 /** A script that switches every light off (the "All lights off" button). */
@@ -47,6 +57,8 @@ export let ALSO_OFF: string[] = [];
 export let NAME = "";
 /** Motion or occupancy sensors that wake the screensaver. Empty: touch only (plus Fully Kiosk's camera). */
 export let MOTION: string[] = [];
+/** A light sensor (lux) near the panel for the automatic dimming. Empty: the phone's own sensor through Fully Kiosk. */
+export let LUX = "";
 
 // ---- left column (Home tab) --------------------------------------------------
 
@@ -71,13 +83,10 @@ export let RADAR = "";
 export let WATER = { total: "" };
 export let ENERGY = { power: "", total: "", peak: "", avg: "" };
 
-// ---- switches ----------------------------------------------------------------
+// ---- schedules ---------------------------------------------------------------
 
 /** Every switch whose id starts with this is listed as a schedule (Scheduler card). */
 export let SCHEDULE_PREFIX = "switch.schedule_";
-export let HEATER_TIMER: Named = { entity: "", name: "Heater timer" };
-export let WINDOWS: Named[] = [];
-export let PLUGS: Named[] = [];
 
 // ---- appliances --------------------------------------------------------------
 
@@ -118,11 +127,14 @@ export function loadConfig(input: unknown): void {
   REPO = str(c.repo).trim();
 
   LIGHTS = list(c.lights, (o) => named(o, str(o.entity)));
+  ROOM_ORDER = strings(c.roomOrder);
+  LIGHT_LINKS = Object.fromEntries(Object.entries(obj(c.lightLinks)).map(([id, ids]) => [id, strings(ids)]));
   HOME_LIGHTS = strings(c.homeLights);
   ALL_LIGHTS_OFF = str(c.allLightsOff);
   ALSO_OFF = strings(c.alsoOff);
   NAME = str(c.name).trim();
   MOTION = strings(c.motion);
+  LUX = str(c.lux).trim();
 
   const outside = obj(c.outside);
   OUTSIDE = { temp: str(outside.temp), weather: str(outside.weather) };
@@ -140,9 +152,6 @@ export function loadConfig(input: unknown): void {
   ENERGY = { power: POWER, total: str(energy.total), peak: str(energy.peak), avg: str(energy.avg) };
 
   SCHEDULE_PREFIX = str(c.schedulePrefix, "switch.schedule_");
-  HEATER_TIMER = named(c.heaterTimer, "Heater timer");
-  WINDOWS = list(c.windows, (o) => named(o, str(o.entity)));
-  PLUGS = list(c.plugs, (o) => named(o, str(o.entity)));
 
   VACUUM = named(c.vacuum, "Vacuum");
   const washer = obj(c.washer);
@@ -167,7 +176,7 @@ export const TABS = [
   { id: "home", label: "Home", icon: "home" },
   { id: "lights", label: "Lights", icon: "bulb" },
   { id: "climate", label: "Climate", icon: "thermo" },
-  { id: "switches", label: "Switches", icon: "toggle" },
+  { id: "schedule", label: "Home Schedule", icon: "clock" },
   { id: "appliances", label: "Appliances", icon: "washer" },
   { id: "energy", label: "Energy", icon: "bolt" },
   { id: "transit", label: "Transit", icon: "train" },
@@ -186,7 +195,7 @@ export const SECTIONS = [
   { id: "air", label: "Air quality", hint: "Left column" },
   { id: "lights", label: "Lights", hint: "Tab" },
   { id: "climate", label: "Climate", hint: "Tab" },
-  { id: "switches", label: "Switches", hint: "Tab" },
+  { id: "schedule", label: "Home Schedule", hint: "Tab" },
   { id: "appliances", label: "Appliances", hint: "Tab" },
   { id: "energy", label: "Energy", hint: "Tab" },
   { id: "transit", label: "Transit", hint: "Tab" },

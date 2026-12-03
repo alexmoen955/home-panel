@@ -2,11 +2,21 @@ import { PRESETS, applyBackground, swatchCss } from "../backgrounds";
 import { SECTIONS, isVisible } from "../config";
 import { h, onPress } from "../dom";
 import type { Hub } from "../ha";
-import { MODES, SAVER_CHOICES, isNight, prefs, savePrefs, toggleHidden, type Background, type Mode } from "../prefs";
+import type { Dimmer, LuxSource } from "../dimmer";
+import { AUTODIM_CHOICES, MODES, SAVER_CHOICES, isNight, prefs, savePrefs, toggleHidden, type Background, type Mode } from "../prefs";
+import type { Screensaver } from "../screensaver";
 import type { View } from "../ui";
 import { updater, VERSION } from "../update";
 
-export function createSettings(hub: Hub, close: () => void): View {
+/** What the settings page needs to tell about the things that run above every page. */
+export interface Extras {
+  saver: Screensaver;
+  dimmer: Dimmer;
+}
+
+const SOURCE_NAME: Record<LuxSource, string> = { sensor: "Home Assistant sensor", fully: "phone sensor", mock: "test value", "": "" };
+
+export function createSettings(hub: Hub, close: () => void, extras?: Extras): View {
   // Which of the two wallpapers is being edited; starts with the one on screen now.
   let editing: "day" | "night" = isNight(hub.entities["sun.sun"]?.state) ? "night" : "day";
   const bg = (): Background => prefs[editing];
@@ -116,10 +126,31 @@ export function createSettings(hub: Hub, close: () => void): View {
         h("span", { class: "s-label" }, "Fun figures"),
         h("div", { class: "chips" }, chip("On", prefs.fun, () => change(() => (prefs.fun = true))), chip("Off", !prefs.fun, () => change(() => (prefs.fun = false)))),
       ),
+      h(
+        "div",
+        { class: "s-line" },
+        h("span", { class: "s-label" }, "Auto dim"),
+        h("div", { class: "chips" }, ...AUTODIM_CHOICES.map(([level, label]) => chip(label, prefs.autoDim === level, () => change(() => { prefs.autoDim = level; extras?.dimmer.update(); })))),
+      ),
     );
 
-    const note = h("p", { class: "s-hint" }, prefs.mode === "auto" ? "Auto switches at sunset and sunrise." : `Fixed on ${prefs.mode} mode.`);
-    look.replaceChildren(...rows, note);
+    const note = h("p", { class: "s-hint" }, prefs.mode === "auto" ? "Auto: day and night follow the sun." : `Fixed on ${prefs.mode} mode.`);
+    look.replaceChildren(...rows, note, sensorNote);
+    renderSensors();
+  }
+
+  // What the screensaver wakes on and what the light sensor says: handy when something does not respond.
+  const sensorNote = h("p", { class: "s-hint" });
+  function renderSensors(): void {
+    if (!extras) return;
+    const { sensors, fully } = extras.saver.sources;
+    const wake = ["touch", sensors > 0 ? `${sensors} motion sensor${sensors > 1 ? "s" : ""}` : "", fully ? "Fully camera" : ""].filter(Boolean).join(", ");
+    const { source, lux, brightness } = extras.dimmer.status;
+    const light =
+      lux === null
+        ? "No light sensor found (see README)."
+        : `${lux < 10 ? lux.toFixed(1) : Math.round(lux)} lx from ${SOURCE_NAME[source]}, screen at ${Math.round(brightness * 100)}%.`;
+    sensorNote.textContent = `Wakes on ${wake}. ${light}`;
   }
 
   // ---- what to show -----------------------------------------------------------------
@@ -176,6 +207,7 @@ export function createSettings(hub: Hub, close: () => void): View {
   renderLook();
   renderUpdate();
   preview();
+  const sensorTimer = window.setInterval(() => (el.isConnected ? renderSensors() : window.clearInterval(sensorTimer)), 2_000);
 
   function update(): void {
     for (const { section, toggle } of switches) toggle.setAttribute("aria-checked", String(isVisible(section.id)));

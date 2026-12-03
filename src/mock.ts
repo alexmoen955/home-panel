@@ -1,7 +1,7 @@
 // Fake Home Assistant for working on the layout without a connection: open the
 // page with ?mock (add &day for the daytime wallpaper). The values are made up.
 import type { HassEntities, HassEntity } from "home-assistant-js-websocket";
-import { Hub, type Point, type Target } from "./ha";
+import { Hub, type Point, type RoomMap, type Target } from "./ha";
 
 function ent(id: string, state: string, attributes: Record<string, unknown> = {}): HassEntity {
   const now = new Date().toISOString();
@@ -58,14 +58,24 @@ function build(day: boolean): HassEntities {
     return ent(id, `${dd}-${mm}-${when.getFullYear()}`, { days, device_class: "date", friendly_name: name });
   };
   const list: HassEntity[] = [
-    ent("light.living_room", "on", { brightness: 190, color_mode: "hs", rgb_color: [176, 96, 255], supported_color_modes: ["hs", "color_temp"] }),
-    ent("light.hallway", "on", { brightness: 140, color_mode: "color_temp", color_temp_kelvin: 2700, supported_color_modes: ["color_temp"] }),
-    ent("light.bedroom", "on", { brightness: 90, color_mode: "hs", rgb_color: [255, 140, 60], supported_color_modes: ["hs"] }),
-    ent("light.kitchen", "off", { supported_color_modes: ["color_temp"] }),
-    ent("light.floor_lamp", "on", { brightness: 255, color_mode: "color_temp", color_temp_kelvin: 2400, supported_color_modes: ["color_temp"] }),
-    ent("light.table_lamp", "on", { brightness: 120, color_mode: "hs", rgb_color: [64, 200, 190], supported_color_modes: ["hs"] }),
-    ent("light.window", "off", { supported_color_modes: ["brightness"] }),
-    ent("light.decoration", "on", { color_mode: "onoff", supported_color_modes: ["onoff"] }),
+    // Light groups list their members in entity_id; the Lights tab skips them and lists the members by room.
+    ent("light.living_room", "on", { brightness: 190, color_mode: "hs", rgb_color: [176, 96, 255], supported_color_modes: ["hs", "color_temp"], entity_id: ["light.floor_lamp", "light.table_lamp", "light.window"] }),
+    ent("light.hallway", "on", { brightness: 140, color_mode: "color_temp", color_temp_kelvin: 2700, supported_color_modes: ["color_temp"], entity_id: ["light.hall_spot_1", "light.hall_spot_2"] }),
+    ent("light.bedroom", "on", { brightness: 90, color_mode: "hs", rgb_color: [255, 140, 60], supported_color_modes: ["hs"], entity_id: ["light.bed_spot", "light.moon_bulb"] }),
+    ent("light.kitchen", "off", { supported_color_modes: ["color_temp"], entity_id: ["light.kitchen_spot"] }),
+    ent("light.floor_lamp", "on", { friendly_name: "Floor lamp ", brightness: 255, color_mode: "color_temp", color_temp_kelvin: 2400, supported_color_modes: ["color_temp"] }),
+    ent("light.table_lamp", "on", { friendly_name: "Table Lamp", brightness: 120, color_mode: "hs", rgb_color: [64, 200, 190], supported_color_modes: ["hs"] }),
+    ent("light.window", "off", { friendly_name: "Window bulb", supported_color_modes: ["brightness"] }),
+    ent("light.decoration", "on", { friendly_name: "Decoration lights", color_mode: "onoff", supported_color_modes: ["onoff"] }),
+    ent("light.vinyl_spot", "off", { friendly_name: "Vinyl Spot", supported_color_modes: ["brightness"] }),
+    ent("light.tv_strip", "on", { friendly_name: "TV led strip", brightness: 120, color_mode: "hs", rgb_color: [90, 140, 255], supported_color_modes: ["hs"] }),
+    ent("light.bed_spot", "off", { friendly_name: "Bedroom Spot", supported_color_modes: ["brightness"] }),
+    ent("light.moon_bulb", "on", { friendly_name: "Moon bulb", brightness: 60, color_mode: "color_temp", color_temp_kelvin: 2200, supported_color_modes: ["color_temp"] }),
+    ent("light.night_lamp", "off", { friendly_name: "night lamp", supported_color_modes: ["hs"] }),
+    ent("light.hall_spot_1", "off", { friendly_name: "Hallway Spot 1", supported_color_modes: ["brightness"] }),
+    ent("light.hall_spot_2", "on", { friendly_name: "Hallway Spot 2", brightness: 140, color_mode: "color_temp", color_temp_kelvin: 2700, supported_color_modes: ["color_temp"] }),
+    ent("light.kitchen_spot", "off", { friendly_name: "Kitchen Spot", supported_color_modes: ["color_temp"] }),
+    ent("light.shed", "off", { friendly_name: "Shed light", supported_color_modes: ["onoff"] }),
     ent("script.all_lights_off", "off"),
     ent("sun.sun", day ? "above_horizon" : "below_horizon"),
     ent("sensor.outside_temp", "6.43", { unit_of_measurement: "°C" }),
@@ -99,17 +109,24 @@ function build(day: boolean): HassEntities {
     }),
     ent("sensor.grid_power", "778", { unit_of_measurement: "W" }),
     ent("camera.rain_radar", "idle", { hint: "Light rain for 1:40" }),
-    ent("switch.schedule_example", "off", {
+    ent("switch.schedule_example", "on", {
       friendly_name: "Scheduler Vacuum Schedule",
       weekdays: ["mon", "wed", "fri"],
       timeslots: ["17:30:00"],
       next_trigger: new Date(Date.now() + 20 * 3_600_000).toISOString(),
     }),
-    ent("switch.bedroom_heater_timer", "off", { friendly_name: "Bedroom heater timer" }),
+    ent("switch.schedule_heating", "on", {
+      friendly_name: "Scheduler Heating morning",
+      weekdays: ["mon", "tue", "wed", "thu", "fri"],
+      timeslots: ["06:30:00"],
+      next_trigger: new Date(Date.now() + 7 * 3_600_000).toISOString(),
+    }),
+    ent("switch.schedule_plants", "off", {
+      friendly_name: "Scheduler Plant watering",
+      weekdays: ["sun"],
+      timeslots: ["10:00:00", "19:00:00"],
+    }),
     ent("switch.plug_a", "on", { friendly_name: "Plug A" }),
-    ent("switch.plug_b", "on", { friendly_name: "Plug B" }),
-    ent("sensor.window_advice_living", "close windows living"),
-    ent("sensor.window_advice_bedroom", "close windows bedroom"),
     ent("vacuum.robot", "docked", {
       battery_level: 100,
       fan_speed: "Strong",
@@ -219,6 +236,22 @@ export class MockHub extends Hub {
       state = String(this.todos.length);
     }
     this.setEntities({ ...this.entities, [entityId]: { ...current, state, attributes } });
+  }
+
+  override async callMany(domain: string, service: string, entityIds: string[], data: Record<string, unknown> = {}): Promise<void> {
+    for (const id of entityIds) await this.call(domain, service, id, data);
+  }
+
+  /** Which room each mock light is in; the light without an entry lands under "Other lights". */
+  override rooms(): Promise<RoomMap | null> {
+    const living = ["light.floor_lamp", "light.table_lamp", "light.window", "light.decoration", "light.vinyl_spot", "light.tv_strip"];
+    const areaOf: Record<string, string> = {};
+    for (const id of living) areaOf[id] = "Living Room";
+    for (const id of ["light.bed_spot", "light.moon_bulb", "light.night_lamp"]) areaOf[id] = "Bedroom";
+    areaOf["light.hall_spot_1"] = "Hallway";
+    areaOf["light.hall_spot_2"] = "Hallway";
+    areaOf["light.kitchen_spot"] = "Kitchen";
+    return Promise.resolve({ areaOf, hidden: new Set<string>() });
   }
 
   override async service(

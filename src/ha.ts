@@ -18,6 +18,14 @@ export interface Point {
 
 export type Target = { entity_id: string | string[] };
 
+/** Where things are in the house, from Home Assistant's registries. */
+export interface RoomMap {
+  /** Area name of every entity that sits in an area (directly or through its device). */
+  areaOf: Record<string, string>;
+  /** Entities that are hidden or only diagnostic: the Lights tab leaves them out. */
+  hidden: Set<string>;
+}
+
 const TREND_TTL = 10 * 60_000;
 
 /** What the views talk to. LiveHub is real Home Assistant, MockHub is for layout work. */
@@ -53,6 +61,19 @@ export class Hub {
     _entityId: string,
     _data: Record<string, unknown> = {},
   ): Promise<void> {}
+
+  /** One action for several entities at once, e.g. everything in a room. */
+  async callMany(
+    _domain: string,
+    _service: string,
+    _entityIds: string[],
+    _data: Record<string, unknown> = {},
+  ): Promise<void> {}
+
+  /** Rooms of all entities. null when Home Assistant does not let this user read its registries. */
+  rooms(): Promise<RoomMap | null> {
+    return Promise.resolve(null);
+  }
 
   /** Call an action that answers with data (calendar.get_events, todo.get_items). */
   async service(
@@ -167,6 +188,74 @@ export class LiveHub extends Hub {
     } catch (error) {
       console.error(`panel: ${domain}.${service} failed for ${entityId}`, error);
     }
+  }
+
+  override async callMany(domain: string, service: string, entityIds: string[], data: Record<string, unknown> = {}): Promise<void> {
+    if (!this.connection || entityIds.length === 0) return;
+    try {
+      await callService(this.connection, domain, service, data, { entity_id: entityIds });
+    } catch (error) {
+      console.error(`panel: ${domain}.${service} failed for ${entityIds.length} entities`, error);
+    }
+  }
+
+  private roomCache?: { at: number; value: Promise<RoomMap | null> };
+
+  /** Areas change rarely: ask once, again after 10 minutes, and retry soon when it failed. */
+  override rooms(): Promise<RoomMap | null> {
+    const hit = this.roomCache;
+    if (hit && Date.now() - hit.at < TREND_TTL) return hit.value;
+    const value = this.loadRooms().catch((error) => {
+      console.warn("panel: could not read the area registry", error);
+      return null;
+    });
+    const entry = { at: Date.now(), value };
+    this.roomCache = entry;
+    void value.then((map) => {
+      if (!map) entry.at = Date.now() - TREND_TTL + 30_000;
+    });
+    return value;
+  }
+
+  private async loadRooms(): Promise<RoomMap | null> {
+    const connection = this.connection;
+    if (!connection) return null;
+    type Entry = { id: string; device?: string; area?: string; hidden: boolean };
+    const entityRegistry = async (): Promise<Entry[]> => {
+      try {
+        // The compact list the Home Assistant app itself uses; short keys: ei entity, di device, ai area, hb hidden, ec category.
+        const result = await connection.sendMessagePromise<{ entities: Record<string, unknown>[] }>({ type: "config/entity_registry/list_for_display" });
+        return result.entities.map((e) => ({
+          id: String(e.ei ?? e.entity_id),
+          device: (e.di ?? e.device_id) as string | undefined,
+          area: (e.ai ?? e.area_id) as string | undefined,
+          hidden: Boolean(e.hb ?? e.hidden_by) || e.ec !== undefined || Boolean(e.entity_category),
+        }));
+      } catch {
+        const list = await connection.sendMessagePromise<Record<string, unknown>[]>({ type: "config/entity_registry/list" });
+        return list.map((e) => ({
+          id: String(e.entity_id),
+          device: (e.device_id as string | null) ?? undefined,
+          area: (e.area_id as string | null) ?? undefined,
+          hidden: Boolean(e.hidden_by) || Boolean(e.disabled_by) || Boolean(e.entity_category),
+        }));
+      }
+    };
+    const [areas, devices, entities] = await Promise.all([
+      connection.sendMessagePromise<{ area_id: string; name: string }[]>({ type: "config/area_registry/list" }),
+      connection.sendMessagePromise<{ id: string; area_id?: string | null }[]>({ type: "config/device_registry/list" }),
+      entityRegistry(),
+    ]);
+    const areaName = new Map(areas.map((a) => [a.area_id, a.name]));
+    const deviceArea = new Map(devices.map((d) => [d.id, d.area_id ?? undefined]));
+    const map: RoomMap = { areaOf: {}, hidden: new Set() };
+    for (const e of entities) {
+      const area = e.area ?? (e.device ? deviceArea.get(e.device) : undefined);
+      const name = area ? areaName.get(area) : undefined;
+      if (name) map.areaOf[e.id] = name;
+      if (e.hidden) map.hidden.add(e.id);
+    }
+    return map;
   }
 
   override async service(

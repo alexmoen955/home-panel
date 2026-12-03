@@ -10,13 +10,17 @@ import { prefs } from "./prefs";
 import { WEATHER, fmt, hhmm, num } from "./ui";
 
 const FADE_IN_MS = 1400;
-const FADE_OUT_MS = 900;
+const FADE_OUT_MS = 280; // leaving has to feel instant; coming in can be slow
 const CHECK_EVERY_MS = 5_000;
 
 export interface Screensaver {
   el: HTMLElement;
   /** Redraw the content; also looks at the motion sensors. */
   update: () => void;
+  /** Only look at the motion sensors (cheap enough to run on every Home Assistant update). */
+  check: () => void;
+  /** Where wake-ups can come from: how many motion sensors, and whether Fully's camera hook is there. */
+  readonly sources: { sensors: number; fully: boolean };
   show: () => void;
   hide: () => void;
   readonly active: boolean;
@@ -29,13 +33,6 @@ interface Options {
   busy: () => boolean;
   /** Called when the screensaver has just closed. */
   onWake?: () => void;
-}
-
-declare global {
-  interface Window {
-    fully?: { bind?: (event: string, code: string) => void };
-    __panelMotion?: () => void;
-  }
 }
 
 export function createScreensaver(hub: Hub, options: Options): Screensaver {
@@ -129,19 +126,28 @@ export function createScreensaver(hub: Hub, options: Options): Screensaver {
   window.addEventListener("keydown", () => poke(), true);
 
   // Camera motion detection of Fully Kiosk (needs its JavaScript interface switched on).
+  // This one is the fastest: the event comes straight from the phone, no Zigbee or network.
+  let fully = false;
   window.__panelMotion = () => poke();
   try {
-    window.fully?.bind?.("onMotion", "window.__panelMotion()");
+    if (typeof window.fully?.bind === "function") {
+      window.fully.bind("onMotion", "window.__panelMotion()");
+      fully = true;
+    }
   } catch {
     /* no Fully Kiosk, or its JavaScript interface is off: sensors and touch still work */
   }
 
-  function update(): void {
+  function check(): void {
     // A sensor that goes on, or stays on, counts as someone being there.
     const moving = sensorsActive();
     if (moving) lastActivity = Date.now();
     if (moving && !wasMoving && active) hide();
     wasMoving = moving;
+  }
+
+  function update(): void {
+    check();
     if (active) paint();
   }
 
@@ -157,6 +163,10 @@ export function createScreensaver(hub: Hub, options: Options): Screensaver {
     show,
     hide,
     poke,
+    check,
+    get sources() {
+      return { sensors: MOTION.length, fully };
+    },
     get active() {
       return active;
     },
