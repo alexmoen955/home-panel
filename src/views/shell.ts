@@ -1,5 +1,5 @@
 import { applyBackground } from "../backgrounds";
-import { AIR, ALL_LIGHTS_OFF, ALSO_OFF, NAME, OUTSIDE, ROOMS, TABS, isVisible, tabVisible, type Named, type TabId } from "../config";
+import { AIR, ALL_LIGHTS_OFF, ALSO_OFF, CALL, NAME, OUTSIDE, ROOMS, TABS, isVisible, tabVisible, type Named, type TabId } from "../config";
 import { isNight, nextMode, prefs } from "../prefs";
 import { h, onPress } from "../dom";
 import type { Hub } from "../ha";
@@ -27,7 +27,7 @@ export function greet(now: Date): string {
 }
 
 /** The whole panel: left column (Home only), the active tab, and the tab bar. */
-export function createShell(hub: Hub, openSettings: () => void): View {
+export function createShell(hub: Hub, openSettings: () => void, startCall?: () => void): View {
   let active: TabId = "home";
   let idleTimer = 0;
 
@@ -196,7 +196,11 @@ export function createShell(hub: Hub, openSettings: () => void): View {
   });
   const gear = h("button", { class: "gear", type: "button", "aria-label": "Panel settings" }, icon("sliders"));
   onPress(gear, openSettings);
-  const bar = h("nav", { class: "bar" }, barClock, h("div", { class: "tabs" }, ...tabButtons), allOff, gear);
+  // Video call to the phones (only with a "call" block in config.json).
+  const callBtn = h("button", { class: "gear call-start", type: "button", "aria-label": "Video call" }, icon("cam"));
+  callBtn.hidden = !CALL.enabled || !startCall;
+  onPress(callBtn, () => startCall?.());
+  const bar = h("nav", { class: "bar" }, barClock, h("div", { class: "tabs" }, ...tabButtons), allOff, callBtn, gear);
 
   const el = h("div", { class: "app" }, h("div", { class: "wall" }), h("div", { class: "stage" }, left, page), pill, bar, backdrop);
 
@@ -278,6 +282,7 @@ export function createShell(hub: Hub, openSettings: () => void): View {
     gear.dataset.badge = u.latest ? "1" : "";
 
     status.textContent = hub.status === "online" ? "" : hub.status === "connecting" ? "Connecting…" : "Reconnecting…";
+    callBtn.disabled = hub.status !== "online";
     status.dataset.on = hub.status === "online" ? "" : "1";
 
     refresh();

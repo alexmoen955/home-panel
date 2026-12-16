@@ -3,7 +3,8 @@ import "@fontsource/barlow-semi-condensed/latin-400.css";
 import "@fontsource/barlow-semi-condensed/latin-600.css";
 import "./style.css";
 import example from "../config.example.json";
-import { loadConfig } from "./config";
+import { CallManager } from "./call";
+import { CALL, loadConfig } from "./config";
 import { h } from "./dom";
 import { Hub, LiveHub } from "./ha";
 import { startCritters, KINDS, type Kind } from "./critters";
@@ -15,9 +16,12 @@ import { updater } from "./update";
 import { createShell } from "./views/shell";
 import type { View } from "./ui";
 import { createSettings } from "./views/settings";
+import { createCallPage, createCallScreen } from "./views/call";
 
 const params = new URLSearchParams(location.search);
 const mock = params.has("mock");
+/** index.html?call is the phone's page for video calls with the panel. */
+const callPage = params.has("call");
 const app = document.getElementById("app") as HTMLElement;
 
 /** config.json: from the loader when there is one, otherwise from next to index.html. */
@@ -61,7 +65,39 @@ async function boot(): Promise<void> {
 
   const hub: Hub = mock ? new MockHub() : new LiveHub();
   if (mock) (window as unknown as { __hub: Hub }).__hub = hub; // for layout checks
+  if (callPage) return bootCallPage(hub);
   let view: View | null = null;
+
+  // ---- video calls --------------------------------------------------------------
+  const calls = CALL.enabled ? new CallManager(hub, "panel", () => CALL.name) : null;
+  const callScreen = calls ? createCallScreen(calls, phonesLabel()) : null;
+  let startCall: (() => void) | undefined;
+  if (calls && callScreen) {
+    let lastState = calls.state;
+    let ringing = ""; // the call the phones have a notification for
+    calls.subscribe(() => {
+      const state = calls.state;
+      if (state === "incoming" && lastState !== "incoming") {
+        saver.poke(); // a call wakes the panel
+        try {
+          window.fully?.turnScreenOn?.();
+        } catch {
+          /* no Fully Kiosk */
+        }
+      }
+      if (ringing && state !== "outgoing") {
+        notifyPhones(hub, ringing, false); // answered, declined or given up: take the notification away
+        ringing = "";
+      }
+      lastState = state;
+    });
+    startCall = (): void => {
+      if (calls.busy) return;
+      ringing = calls.start();
+      notifyPhones(hub, ringing, true);
+    };
+    void hub.listenForCalls().catch((error) => console.error("panel: cannot receive calls (the panel's Home Assistant user must be an administrator)", error));
+  }
 
   function route(): void {
     view =
@@ -73,9 +109,13 @@ async function boot(): Promise<void> {
             },
             { saver, dimmer },
           )
-        : createShell(hub, () => {
-            location.hash = "#/settings";
-          });
+        : createShell(
+            hub,
+            () => {
+              location.hash = "#/settings";
+            },
+            startCall,
+          );
     app.replaceChildren(view.el);
     view.update();
   }
@@ -96,7 +136,7 @@ async function boot(): Promise<void> {
   const settingsOpen = () => location.hash === "#/settings";
   const sheetOpen = () => document.querySelector(".backdrop:not([hidden])") !== null;
   const saver = createScreensaver(hub, {
-    busy: () => settingsOpen() || sheetOpen(),
+    busy: () => settingsOpen() || sheetOpen() || !!calls?.busy,
     onWake: () => {
       updater.checkIfStale();
       view?.update();
@@ -106,9 +146,11 @@ async function boot(): Promise<void> {
   // The dimming layer goes last, above the screensaver and the sheets.
   const dimmer = createDimmer(hub);
   document.body.append(dimmer.el);
+  // A call goes above everything, dimming included: faces should not be dimmed away.
+  if (callScreen) document.body.append(callScreen.el);
   const critters = startCritters({
     host: document.body,
-    allowed: () => prefs.fun && !saver.active && !settingsOpen() && !sheetOpen(),
+    allowed: () => prefs.fun && !saver.active && !settingsOpen() && !sheetOpen() && !calls?.busy,
     night: () => document.querySelector(".app")?.getAttribute("data-night") === "1",
   });
   window.addEventListener("panel:critter", () => critters.play());
@@ -119,6 +161,7 @@ async function boot(): Promise<void> {
     const lux = params.get("lux");
     if (lux !== null) dimmer.fake(Number(lux));
     w.__critters = critters;
+    w.__calls = calls;
     const kind = params.get("critter") as Kind | null;
     if (kind && KINDS.includes(kind)) window.setTimeout(() => critters.play(kind), 1200);
     if (params.has("saver")) window.setTimeout(() => saver.show(), 600);
@@ -173,6 +216,83 @@ async function boot(): Promise<void> {
   }
 
   window.__PANEL__?.ok();
+}
+
+/** What the panel shows while it rings the phones. */
+function phonesLabel(): string {
+  return CALL.notify.length === 1 ? "Your phone" : "Your phones";
+}
+
+/** Address of the phone's call page; with `answer`, opening it answers that call. */
+function callPageUrl(answer?: string): string {
+  const base = CALL.url || location.origin + location.pathname;
+  const url = new URL(base, location.href);
+  url.hash = "";
+  url.searchParams.delete("mock");
+  let link = url.href + (url.search ? "&call" : "?call");
+  if (answer) link += `&answer=${encodeURIComponent(answer)}`;
+  return link;
+}
+
+/**
+ * The panel calls: a push notification on every phone in config.json, so it rings even
+ * when the call page is not open. Tapping it opens the call page, which answers at once.
+ */
+function notifyPhones(hub: Hub, callId: string, ring: boolean): void {
+  const tag = "home-panel-call";
+  for (const id of CALL.notify) {
+    const service = id.slice("notify.".length);
+    const link = callPageUrl(callId);
+    const data = ring
+      ? {
+          title: `${CALL.name} is calling`,
+          message: "Tap to answer with video",
+          data: {
+            tag,
+            url: link, // iPhone
+            clickAction: link, // Android
+            priority: "high",
+            ttl: 0,
+            channel: "Panel calls",
+            importance: "high",
+            push: { "interruption-level": "time-sensitive" },
+          },
+        }
+      : { message: "clear_notification", data: { tag } };
+    void hub.action("notify", service, data);
+  }
+}
+
+/** index.html?call on a phone: a big call button and the call layer, nothing else. */
+async function bootCallPage(hub: Hub): Promise<void> {
+  document.documentElement.classList.add("call-page");
+  document.title = `Call ${CALL.name}`;
+  let me = "";
+  const calls = new CallManager(hub, "phone", () => me || "Phone");
+  const page = createCallPage(hub, calls);
+  app.replaceChildren(page.el);
+  hub.onChange(() => page.update());
+  calls.subscribe(() => page.update());
+  page.update();
+  window.__PANEL__?.ok();
+
+  // Opened from the "is calling" notification: answer that call as soon as its ring comes in.
+  const answer = params.get("answer");
+  if (answer) {
+    calls.expect(answer);
+    params.delete("answer");
+    const search = params.toString().replace(/=(&|$)/g, "$1");
+    history.replaceState(null, "", location.pathname + (search ? `?${search}` : "") + location.hash);
+  }
+
+  if (hub instanceof LiveHub) void hub.start();
+  void hub.userName().then((name) => (me = name.split(" ")[0] || name));
+  try {
+    await hub.listenForCalls();
+  } catch (error) {
+    console.error("panel: cannot receive calls", error);
+  }
+  if (mock) (window as unknown as Record<string, unknown>).__calls = calls;
 }
 
 void boot();

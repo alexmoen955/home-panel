@@ -116,10 +116,66 @@ empty. Entity IDs are checked only when the panel runs, so a typo shows as "unav
 | `vacuum`, `washer`, `tv`, `spotify`, `fridge`, `bathroom` | Appliances tab |
 | `trains` | Transit tab and the Home tile (NMBS sensors with `departure_minutes`, `delay_minutes`, `platform_departing`, `direction`). De Lijn sensors are found by themselves from their attributes |
 | `bins`, `calendars`, `reminders` | Agenda tab (`calendar.get_events` and `todo.get_items` actions): Coming up shows today and tomorrow, Reminders only what is due today |
+| `call` | Video calls (see below): `name` of the panel, `notify` actions that ring your phones, `url` where phones open the call page (your Nabu Casa address) |
 
 The water meter is a litre counter that only goes up, so "today" and the hourly bars are
 worked out from Home Assistant's long-term statistics (5-minute slots). If those are missing,
 the panel falls back to the recorder history, then to the raw running total.
+
+## Video calls
+
+Two-way video between the panel (front camera of the S21 FE) and your phones, through your
+Nabu Casa address. The camera button in the bottom bar rings your phones; a phone can call
+the panel from its call page. Nobody can look in: the panel connects only after a tap on
+Answer.
+
+The call is set up through Home Assistant events (`home_panel_call`); sound and video then go
+straight between the two devices, or through Nabu Casa's TURN relay when they cannot reach
+each other (Home Assistant hands out the relay with `web_rtc/ice_servers`, 2024.11 or later).
+
+### Set up
+
+1. **Open the panel over https.** Browsers only give a page the camera and microphone on
+   https, so `http://homeassistant.local:8123` cannot make calls. In Fully Kiosk set the Start
+   URL to `https://<your-id>.ui.nabu.casa/local/home-panel/index.html` and log in once more
+   (settings are kept per address, so pick your wallpaper again).
+2. **Fully Kiosk**, under Web Content Settings / Advanced Web Settings: turn on webcam access,
+   microphone access and "Autoplay audio" (for the ring tone). Turn **off** Motion Detection:
+   Android lets only one app use the camera, and the panel needs it for calls. Use a
+   `motion` sensor in `config.json` to wake the screen instead. The panel wakes and turns the
+   screen on for an incoming call.
+3. **config.json** on Home Assistant:
+
+   ```json
+   "call": {
+     "name": "Home panel",
+     "notify": ["notify.mobile_app_your_phone"],
+     "url": "https://<your-id>.ui.nabu.casa/local/home-panel/index.html"
+   }
+   ```
+
+   `notify` lists the Companion app phones to ring. `url` is the address phones open; leave it
+   out and the panel's own address is used.
+4. **On each phone**, open `https://<your-id>.ui.nabu.casa/local/home-panel/index.html?call`
+   in Chrome or Safari, log in, allow camera and microphone, and add it to the home screen.
+   That page has one big button that calls the panel.
+5. **Administrator logins.** Home Assistant only lets administrators send and receive custom
+   events, so the panel and the phones must be logged in as administrator users.
+6. **Keep call messages out of the database** (optional, in `configuration.yaml`):
+
+   ```yaml
+   recorder:
+     exclude:
+       event_types:
+         - home_panel_call
+   ```
+
+When the panel calls, each phone gets a notification "Home panel is calling". Tapping it
+opens the call page, which answers straight away. If nobody answers in 45 seconds the call
+stops. When a phone calls, only the panel rings, not the other phones.
+
+Try it without Home Assistant: open `http://localhost:5173/?mock` and
+`http://localhost:5173/?mock&call` in two tabs of the same browser; they call each other.
 
 ## Settings
 
@@ -165,6 +221,7 @@ Open `http://localhost:5173/?mock`. `?mock` uses made-up data that matches
 - `loader/index.html` the loader that stays on Home Assistant
 - `src/update.ts` release check and installing; `src/views/shell.ts` has the pill and dialog
 - `src/config.ts` reads `config.json`; `src/ha.ts` connection, login and service calls
+- `src/call.ts` video calls (signalling and WebRTC); `src/views/call.ts` the call screen and the phone's call page
 - `src/mock.ts` fake Home Assistant for layout work
 - `src/views/tabs.ts` the tabs; `thermostat.ts` and `lightTile.ts` are shared tiles
 - `src/views/settings.ts` settings; `src/prefs.ts` saved settings; `src/backgrounds.ts` wallpapers

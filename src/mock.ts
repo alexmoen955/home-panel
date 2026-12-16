@@ -1,7 +1,7 @@
 // Fake Home Assistant for working on the layout without a connection: open the
 // page with ?mock (add &day for the daytime wallpaper). The values are made up.
 import type { HassEntities, HassEntity } from "home-assistant-js-websocket";
-import { Hub, type Point, type RoomMap, type Target } from "./ha";
+import { Hub, type Point, type RoomMap, type Signal, type Target } from "./ha";
 
 function ent(id: string, state: string, attributes: Record<string, unknown> = {}): HassEntity {
   const now = new Date().toISOString();
@@ -188,10 +188,31 @@ export class MockHub extends Hub {
     { uid: "5", summary: "Book the dentist", status: "needs_action", due: isoDay(3, 9) },
   ];
 
+  // Calls between two mock tabs of the same browser (a panel and ?mock&call) go over a
+  // BroadcastChannel instead of Home Assistant events. Like HA, it hands every message to
+  // every other tab; unlike HA, a tab does not hear its own messages.
+  private channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("home-panel-call") : null;
+
   constructor() {
     super();
     this.entities = build(new URLSearchParams(location.search).has("day"));
     this.status = "online";
+  }
+
+  override async listenForCalls(): Promise<void> {
+    if (this.channel) this.channel.onmessage = (event: MessageEvent) => this.receiveSignal(event.data);
+  }
+
+  override async sendSignal(signal: Signal): Promise<void> {
+    this.channel?.postMessage(signal);
+  }
+
+  override async iceServers(): Promise<RTCIceServer[]> {
+    return []; // both tabs are on this machine
+  }
+
+  override async userName(): Promise<string> {
+    return "Alex";
   }
 
   override async call(

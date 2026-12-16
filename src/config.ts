@@ -108,6 +108,22 @@ export let BINS: Bin[] = [];
 export let CALENDARS: string[] = [];
 export let REMINDERS = "";
 
+// ---- video calls ---------------------------------------------------------------
+
+/**
+ * Two-way video calls between the panel and phones (see README, "Video calls").
+ * `enabled` is true when config.json has a "call" block.
+ */
+export let CALL = {
+  enabled: false,
+  /** How the panel calls itself on the phone: "Home panel is calling". */
+  name: "Home panel",
+  /** notify actions that ring the phones when the panel calls (notify.mobile_app_...). */
+  notify: [] as string[],
+  /** The address phones open the call page on, e.g. your Nabu Casa URL. Empty: the panel's own address. */
+  url: "",
+};
+
 // ---- reading config.json ---------------------------------------------------------
 
 type Raw = Record<string, unknown>;
@@ -168,6 +184,14 @@ export function loadConfig(input: unknown): void {
   BINS = list(c.bins, (o) => ({ entity: str(o.entity), name: str(o.name), short: str(o.short, str(o.name)), color: str(o.color, "#9aa7ab") }));
   CALENDARS = strings(c.calendars);
   REMINDERS = str(c.reminders);
+
+  const call = isObj(c.call) ? c.call : null;
+  CALL = {
+    enabled: call !== null,
+    name: str(call?.name).trim() || "Home panel",
+    notify: strings(call?.notify).map((id) => id.trim()).filter((id) => /^notify\.\w+$/.test(id)),
+    url: str(call?.url).trim(),
+  };
 }
 
 // ---- tabs and settings -------------------------------------------------------

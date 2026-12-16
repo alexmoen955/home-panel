@@ -3,6 +3,7 @@ import {
   callService,
   createConnection,
   getAuth,
+  getUser,
   subscribeEntities,
   type Connection,
   type HassEntities,
@@ -25,6 +26,31 @@ export interface RoomMap {
   /** Entities that are hidden or only diagnostic: the Lights tab leaves them out. */
   hidden: Set<string>;
 }
+
+/**
+ * One message between the two ends of a video call. They travel as Home Assistant events
+ * of type CALL_EVENT; the video itself goes straight between the devices (WebRTC).
+ */
+export interface Signal {
+  /** Id of the call this belongs to. */
+  call: string;
+  kind: "ring" | "accept" | "decline" | "end" | "offer" | "answer" | "ice";
+  /** Id of the device that sent it. */
+  from: string;
+  /** Id of the one device it is for; missing means every device. */
+  to?: string;
+  /** Which kind of device a ring is for: a phone calls the panel, the panel calls the phones. */
+  callee?: "panel" | "phone";
+  /** Who is calling or answering, for the screen ("Home panel", "Alex"). */
+  name?: string;
+  sdp?: string;
+  candidate?: RTCIceCandidateInit;
+}
+
+export const CALL_EVENT = "home_panel_call";
+
+/** Used when Home Assistant cannot tell us its ICE servers (versions before 2024.11). */
+const FALLBACK_ICE: RTCIceServer[] = [{ urls: "stun:stun.home-assistant.io:3478" }];
 
 const TREND_TTL = 10 * 60_000;
 
@@ -61,6 +87,40 @@ export class Hub {
     _entityId: string,
     _data: Record<string, unknown> = {},
   ): Promise<void> {}
+
+  /** An action without a target and without an answer, e.g. notify.mobile_app_phone. */
+  async action(_domain: string, _service: string, _data: Record<string, unknown> = {}): Promise<void> {}
+
+  // ---- video call signalling -------------------------------------------------------
+  private signalListeners = new Set<(signal: Signal) => void>();
+
+  /** Listen for call messages from other devices. Returns a function that stops listening. */
+  onSignal(listener: (signal: Signal) => void): () => void {
+    this.signalListeners.add(listener);
+    return () => this.signalListeners.delete(listener);
+  }
+
+  protected receiveSignal(data: unknown): void {
+    const signal = data as Partial<Signal> | null;
+    if (!signal || typeof signal.call !== "string" || typeof signal.kind !== "string" || typeof signal.from !== "string") return;
+    this.signalListeners.forEach((listener) => listener(signal as Signal));
+  }
+
+  /** Send a call message to the other devices. Throws when it could not be sent. */
+  async sendSignal(_signal: Signal): Promise<void> {}
+
+  /** Start receiving call messages. Needs an administrator login on Home Assistant. */
+  async listenForCalls(): Promise<void> {}
+
+  /** STUN and TURN servers for calls. With Nabu Casa this includes its TURN relay. */
+  async iceServers(): Promise<RTCIceServer[]> {
+    return FALLBACK_ICE;
+  }
+
+  /** Name of the Home Assistant user this browser is logged in as. */
+  async userName(): Promise<string> {
+    return "";
+  }
 
   /** One action for several entities at once, e.g. everything in a room. */
   async callMany(
@@ -160,7 +220,11 @@ export class LiveHub extends Hub {
     // here. The token (revocable under your HA profile) is kept in this browser only.
     const auth = await getAuth({ hassUrl: hassUrl() });
     if (location.search.includes("auth_callback")) {
-      history.replaceState(null, "", location.pathname + location.hash);
+      // Drop the login parameters but keep our own, like ?call for the phone's call page.
+      const params = new URLSearchParams(location.search);
+      for (const key of ["auth_callback", "code", "state"]) params.delete(key);
+      const search = params.toString().replace(/=(&|$)/g, "$1");
+      history.replaceState(null, "", location.pathname + (search ? `?${search}` : "") + location.hash);
     }
     const connection = await createConnection({ auth });
     this.connection = connection;
@@ -174,6 +238,50 @@ export class LiveHub extends Hub {
     });
     subscribeEntities(connection, (entities) => this.setEntities(entities));
     this.setStatus("online");
+    this.ready?.();
+  }
+
+  private ready?: () => void;
+  private connected = new Promise<void>((resolve) => (this.ready = resolve));
+
+  override async action(domain: string, service: string, data: Record<string, unknown> = {}): Promise<void> {
+    if (!this.connection) return;
+    try {
+      await callService(this.connection, domain, service, data);
+    } catch (error) {
+      console.error(`panel: ${domain}.${service} failed`, error);
+    }
+  }
+
+  override async listenForCalls(): Promise<void> {
+    await this.connected;
+    // The library subscribes again by itself after a reconnect.
+    await this.connection!.subscribeEvents((event: { data?: unknown }) => this.receiveSignal(event.data), CALL_EVENT);
+  }
+
+  override async sendSignal(signal: Signal): Promise<void> {
+    await this.connected;
+    await this.connection!.sendMessagePromise({ type: "fire_event", event_type: CALL_EVENT, event_data: signal });
+  }
+
+  override async iceServers(): Promise<RTCIceServer[]> {
+    await this.connected;
+    try {
+      const servers = await this.connection!.sendMessagePromise<RTCIceServer[]>({ type: "web_rtc/ice_servers" });
+      if (Array.isArray(servers) && servers.length) return servers;
+    } catch (error) {
+      console.warn("panel: no ICE servers from Home Assistant, using a public STUN server", error);
+    }
+    return super.iceServers();
+  }
+
+  override async userName(): Promise<string> {
+    await this.connected;
+    try {
+      return (await getUser(this.connection!)).name ?? "";
+    } catch {
+      return "";
+    }
   }
 
   override async call(

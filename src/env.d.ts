@@ -21,6 +21,7 @@ interface Window {
   fully?: {
     bind?: (event: string, code: string) => void;
     getSensorValue?: (type: number) => number;
+    turnScreenOn?: () => void;
   };
   __panelMotion?: () => void;
 }

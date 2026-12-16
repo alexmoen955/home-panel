@@ -166,5 +166,12 @@
     "calendar.personal",
     "calendar.household"
   ],
-  "reminders": "todo.reminders"
+  "reminders": "todo.reminders",
+  "call": {
+    "name": "Home panel",
+    "notify": [
+      "notify.mobile_app_my_phone"
+    ],
+    "url": "https://abcdefghijklmnop.ui.nabu.casa/local/home-panel/index.html"
+  }
 }
