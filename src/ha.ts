@@ -5,6 +5,7 @@ import {
   getAuth,
   getUser,
   subscribeEntities,
+  type AuthData,
   type Connection,
   type HassEntities,
 } from "home-assistant-js-websocket";
@@ -198,6 +199,29 @@ export function hassAsset(path: string): string {
   return /^https?:/.test(path) ? path : hassUrl() + path;
 }
 
+const TOKENS_KEY = "hassTokens";
+
+/** Keeps the login in this browser, so the panel does not ask for it after every reload. */
+function saveTokens(tokens: AuthData | null): void {
+  try {
+    if (tokens) localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
+    else localStorage.removeItem(TOKENS_KEY);
+  } catch {
+    /* storage full or blocked: the panel just asks again next time */
+  }
+}
+
+async function loadTokens(): Promise<AuthData | null | undefined> {
+  try {
+    const raw = localStorage.getItem(TOKENS_KEY);
+    const tokens = raw ? (JSON.parse(raw) as AuthData) : null;
+    // Tokens from another Home Assistant address (e.g. local vs Nabu Casa) do not count.
+    return tokens && tokens.hassUrl === hassUrl() ? tokens : null;
+  } catch {
+    return null;
+  }
+}
+
 export class LiveHub extends Hub {
   private connection?: Connection;
 
@@ -217,8 +241,10 @@ export class LiveHub extends Hub {
 
   private async connect(): Promise<void> {
     // First visit: Home Assistant's own login page opens, then sends the browser back
-    // here. The token (revocable under your HA profile) is kept in this browser only.
-    const auth = await getAuth({ hassUrl: hassUrl() });
+    // here. The tokens are kept in this browser (localStorage), so that is the only time:
+    // the access token is renewed by itself with the refresh token. Revoke it under your
+    // HA profile, Security, to log the panel out.
+    const auth = await getAuth({ hassUrl: hassUrl(), loadTokens, saveTokens });
     if (location.search.includes("auth_callback")) {
       // Drop the login parameters but keep our own, like ?call for the phone's call page.
       const params = new URLSearchParams(location.search);
@@ -226,13 +252,24 @@ export class LiveHub extends Hub {
       const search = params.toString().replace(/=(&|$)/g, "$1");
       history.replaceState(null, "", location.pathname + (search ? `?${search}` : "") + location.hash);
     }
-    const connection = await createConnection({ auth });
+    let connection: Connection;
+    try {
+      connection = await createConnection({ auth });
+    } catch (error) {
+      // The saved login was revoked or has expired: forget it and log in again.
+      if (error === ERR_INVALID_AUTH) {
+        saveTokens(null);
+        location.reload();
+        await new Promise(() => {}); // wait for the reload
+      }
+      throw error;
+    }
     this.connection = connection;
     connection.addEventListener("ready", () => this.setStatus("online"));
     connection.addEventListener("disconnected", () => this.setStatus("offline"));
     connection.addEventListener("reconnect-error", (_conn, error) => {
       if (error === ERR_INVALID_AUTH) {
-        localStorage.removeItem("hassTokens");
+        saveTokens(null);
         location.reload();
       }
     });
