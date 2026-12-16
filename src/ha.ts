@@ -224,24 +224,6 @@ async function loadTokens(): Promise<AuthData | null | undefined> {
   }
 }
 
-/**
- * The connection of the Home Assistant page this one is embedded in, when it is embedded
- * in one on the same address. null otherwise (not in a frame, another address, or a
- * parent page that is not Home Assistant).
- */
-async function dashboardConnection(): Promise<Connection | null> {
-  try {
-    if (window.parent === window) return null;
-    const shared = (window.parent as unknown as { hassConnection?: Promise<{ conn: Connection }> }).hassConnection;
-    if (!shared) return null;
-    const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 15_000));
-    const result = await Promise.race([shared, timeout]);
-    return result?.conn ?? null;
-  } catch {
-    return null; // another address: the browser does not let us look at the parent page
-  }
-}
-
 export class LiveHub extends Hub {
   private connection?: Connection;
 
@@ -260,12 +242,6 @@ export class LiveHub extends Hub {
   }
 
   private async connect(): Promise<void> {
-    // Inside a Home Assistant dashboard (a Webpage card, e.g. in the phone app) the page
-    // runs on Home Assistant's own address: borrow the dashboard's connection instead of
-    // logging in again. The app's own login cannot be repeated inside such a frame.
-    const borrowed = await dashboardConnection();
-    if (borrowed) return this.use(borrowed);
-
     // First visit: Home Assistant's own login page opens, then sends the browser back
     // here. The tokens are kept in this browser (localStorage), so that is the only time:
     // the access token is renewed by itself with the refresh token. Revoke it under your
@@ -297,10 +273,6 @@ export class LiveHub extends Hub {
       }
       throw error;
     }
-    this.use(connection);
-  }
-
-  private use(connection: Connection): void {
     this.connection = connection;
     connection.addEventListener("ready", () => this.setStatus("online"));
     connection.addEventListener("disconnected", () => this.setStatus("offline"));
