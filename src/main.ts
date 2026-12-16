@@ -277,13 +277,40 @@ async function bootCallPage(hub: Hub): Promise<void> {
   window.__PANEL__?.ok();
 
   // Opened from the "is calling" notification: answer that call as soon as its ring comes in.
-  const answer = params.get("answer");
+  // The call id is kept for a minute in sessionStorage, so it survives the reloads that can
+  // come first (logging in, or switching to the newest release below).
+  const ANSWER_KEY = "panelAnswer";
+  let answer = params.get("answer");
   if (answer) {
-    calls.expect(answer);
+    sessionStorage.setItem(ANSWER_KEY, JSON.stringify({ id: answer, at: Date.now() }));
     params.delete("answer");
     const search = params.toString().replace(/=(&|$)/g, "$1");
     history.replaceState(null, "", location.pathname + (search ? `?${search}` : "") + location.hash);
+  } else {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(ANSWER_KEY) ?? "null") as { id?: string; at?: number } | null;
+      if (saved?.id && Date.now() - (saved.at ?? 0) < 60_000) answer = saved.id;
+    } catch {
+      /* nothing saved */
+    }
   }
+  if (answer) calls.expect(answer);
+  calls.subscribe(() => {
+    if (calls.state !== "idle" && calls.state !== "incoming") sessionStorage.removeItem(ANSWER_KEY);
+  });
+
+  // A phone that opens this page for the first time runs the copy bundled on Home Assistant,
+  // which can be old. The call page has no update button, so it moves to the newest release
+  // by itself (not in the middle of a call).
+  updater.start();
+  void updater.check();
+  let installing = false;
+  updater.subscribe(() => {
+    const u = updater.state;
+    if (installing || !u.latest || u.error || u.status !== "idle" || calls.busy) return;
+    installing = true;
+    void updater.install();
+  });
 
   if (hub instanceof LiveHub) void hub.start();
   void hub.userName().then((name) => (me = name.split(" ")[0] || name));
