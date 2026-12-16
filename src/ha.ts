@@ -200,6 +200,8 @@ export function hassAsset(path: string): string {
 }
 
 const TOKENS_KEY = "hassTokens";
+/** sessionStorage: the #part of the address while the login page is open. */
+const RETURN_KEY = "panelReturnHash";
 
 /** Keeps the login in this browser, so the panel does not ask for it after every reload. */
 function saveTokens(tokens: AuthData | null): void {
@@ -244,13 +246,20 @@ export class LiveHub extends Hub {
     // here. The tokens are kept in this browser (localStorage), so that is the only time:
     // the access token is renewed by itself with the refresh token. Revoke it under your
     // HA profile, Security, to log the panel out.
+    // The login page sends the browser back without the #part of the address, so remember
+    // it (e.g. #/settings) and go there again afterwards.
+    const returning = location.search.includes("auth_callback");
+    if (!returning) sessionStorage.setItem(RETURN_KEY, location.hash);
     const auth = await getAuth({ hassUrl: hassUrl(), loadTokens, saveTokens });
-    if (location.search.includes("auth_callback")) {
+    if (returning) {
       // Drop the login parameters but keep our own, like ?call for the phone's call page.
       const params = new URLSearchParams(location.search);
       for (const key of ["auth_callback", "code", "state"]) params.delete(key);
       const search = params.toString().replace(/=(&|$)/g, "$1");
       history.replaceState(null, "", location.pathname + (search ? `?${search}` : "") + location.hash);
+      const back = sessionStorage.getItem(RETURN_KEY);
+      sessionStorage.removeItem(RETURN_KEY);
+      if (back && back !== location.hash) location.hash = back; // fires hashchange: the page follows
     }
     let connection: Connection;
     try {
